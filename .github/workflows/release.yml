@@ -29,16 +29,15 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
-
-      - name: Use the devenv cache
-        uses: cachix/cachix-action@v17
+        uses: cachix/install-nix-action@v32
         with:
-          name: devenv
+          extra_nix_config: |
+            extra-substituters = https://devenv.cachix.org
+            extra-trusted-public-keys = devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw=
 
       - name: Install devenv
         shell: bash
-        run: nix profile add nixpkgs#devenv
+        run: nix profile add github:cachix/devenv/latest
 
       - name: Locate the pnpm store
         id: pnpm-store
@@ -56,10 +55,8 @@ jobs:
 
       # The action runs these commands itself, so the default shell above does not reach them
       - name: Create release pull request or publish to NPM
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
-          publish: devenv shell -- pnpm run release
-          version: devenv shell -- pnpm run bump-version
-          createGithubReleases: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          publish-script: devenv shell -- pnpm run release
+          version-script: devenv shell -- pnpm run bump-version
+          create-github-releases: true

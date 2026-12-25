@@ -8,4 +8,5 @@ inputs:
       nixpkgs:
         follows: nixpkgs
 
-allow_unfree: true
+nixpkgs:
+  allow_unfree: true

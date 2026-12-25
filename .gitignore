@@ -9,9 +9,8 @@ coverage
 .devenv*
 devenv.local.nix
 devenv.local.yaml
-
-# direnv
-.direnv
+.mcp.json
+.agents/plugins/devenv
 
 # pre-commit
 .pre-commit-config.yaml

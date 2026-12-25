@@ -67,7 +67,7 @@
   "devDependencies": {
     "@earendil-works/pi-ai": "catalog:",
     "@earendil-works/pi-coding-agent": "catalog:",
-    "@gotgenes/pi-permission-system": "42.0.2",
+    "@gotgenes/pi-permission-system": "58.1.0",
     "@types/node": "catalog:",
     "@valibot/to-json-schema": "catalog:",
     "tsdown": "catalog:",

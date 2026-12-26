@@ -101,7 +101,7 @@ function statusText(state: State): string {
 
 /**
  * Undefined outside a governed repository. An executor is started with the store's path and holds its role only if
- * the store names its pid; a coordinator resumed in the TUI takes its lease back
+ * the store names its pid; a coordinator resumed in an interactive session takes its lease back
  */
 function resolveRuntime(ctx: ExtensionContext, storeFlag: string | undefined): Runtime | undefined {
   const sessionId = ctx.sessionManager.getSessionId()
@@ -130,7 +130,8 @@ function resolveRuntime(ctx: ExtensionContext, storeFlag: string | undefined): R
   }
   const store = storeDirectory(repoRoot)
   const coordinates =
-    ctx.mode === 'tui' &&
+    ctx.hasUI &&
+    resumesLease(readState(store), sessionId) &&
     updateState(store, state => {
       if (!resumesLease(state, sessionId)) {
         return false
@@ -181,7 +182,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
   pi.registerFlag(storeFlagName, { description: 'Store of the task an executor session works on', type: 'string' })
 
   pi.on('session_start', (_event, ctx) => {
-    ui = ctx.ui
+    ui = ctx.hasUI ? ctx.ui : undefined
     const flag = pi.getFlag(storeFlagName)
     const resolved = resolveRuntime(ctx, typeof flag === 'string' ? flag : undefined)
     if (resolved === undefined) {
@@ -270,8 +271,8 @@ export default function taskGovernor(pi: ExtensionAPI): void {
           label: subcommand,
         })),
     handler: async (args, ctx) => {
-      // Agents can run commands headlessly through `pi -p "/…"`; only the human's TUI may govern
-      if (ctx.mode !== 'tui') {
+      // Headless runs such as `pi -p "/…"` have `hasUI === false`; interactive UI sessions in TUI or RPC may govern
+      if (!ctx.hasUI) {
         return
       }
       const trimmed = args.trim()
@@ -299,6 +300,10 @@ export default function taskGovernor(pi: ExtensionAPI): void {
             updateState(store, state => {
               state.paused = subcommand === 'pause'
             })
+            ctx.ui.notify(
+              subcommand === 'pause' ? 'Paused launching executors.' : 'Resumed launching executors.',
+              'info',
+            )
             break
           }
           case 'unlock': {

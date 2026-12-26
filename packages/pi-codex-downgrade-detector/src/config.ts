@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
+import { CONFIG_DIR_NAME, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
 
@@ -52,7 +52,7 @@ export interface LoadedConfig {
 export function configPaths(cwd: string): ConfigPaths {
   return {
     global: join(getAgentDir(), 'extensions', extensionId, 'config.json'),
-    project: join(cwd, '.pi', 'extensions', extensionId, 'config.json'),
+    project: join(cwd, CONFIG_DIR_NAME, 'extensions', extensionId, 'config.json'),
   }
 }
 
@@ -94,11 +94,11 @@ function readScope(path: string, issues: string[]): v.InferOutput<typeof fileSch
 }
 
 /** Falls back to the defaults when either scope is unusable, rather than applying half a config */
-export function loadConfig(cwd: string): LoadedConfig {
+export function loadConfig(cwd: string, projectTrusted = true): LoadedConfig {
   const paths = configPaths(cwd)
   const issues: string[] = []
   const global = readScope(paths.global, issues)
-  const project = readScope(paths.project, issues)
+  const project = projectTrusted ? readScope(paths.project, issues) : {}
   if (global === undefined || project === undefined) {
     return { config: defaultConfig, issues }
   }

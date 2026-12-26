@@ -1,8 +1,9 @@
 import type { CatalogSnapshot } from './catalog/store.js'
 import type { ResolvedConfig } from './config.js'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+import { existsSync } from 'node:fs'
 import { CatalogStore } from './catalog/store.js'
-import { loadConfig } from './config.js'
+import { loadConfig, projectConfigPath } from './config.js'
 import { ProviderApplier } from './providers/applier.js'
 import { buildCompletions, commandName, formatDetail, formatSummary } from './ui/command.js'
 import { describeError, warn } from './util.js'
@@ -39,7 +40,12 @@ export default function modelInfo(pi: ExtensionAPI): void {
     catalog = undefined
     isIdle = () => ctx.isIdle()
 
-    const loaded = loadConfig(ctx.cwd)
+    const projectTrusted = ctx.isProjectTrusted()
+    const projectPath = projectConfigPath(ctx.cwd)
+    if (!projectTrusted && existsSync(projectPath)) {
+      warn(`${projectPath} is ignored until Pi trusts this project`)
+    }
+    const loaded = loadConfig(ctx.cwd, projectTrusted)
     issues = loaded.issues
     for (const issue of issues) {
       warn(`config issue at ${issue}`)
@@ -101,6 +107,9 @@ export default function modelInfo(pi: ExtensionAPI): void {
       const argument = args.trim()
       if (argument === 'refresh' && config !== undefined) {
         applyCatalog(await store.refresh(config, new AbortController().signal, true))
+      }
+      if (!ctx.hasUI) {
+        return
       }
       if (argument === 'refresh' || argument === '') {
         ctx.ui.notify(formatSummary(applier.getReports(), catalog, issues, Date.now()), 'info')

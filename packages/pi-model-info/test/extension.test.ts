@@ -1,7 +1,9 @@
 import type { SnapshotModel } from '../src/metadata/merge.js'
 import type { ExtensionAPI, ModelRegistry } from '@earendil-works/pi-coding-agent'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { projectConfigPath } from '../src/config.js'
 import modelInfo from '../src/index.js'
 import { json, makeSnapshot, stubFetch, useWorkspace, writeFile } from './helpers.js'
 
@@ -101,6 +103,9 @@ describe('model info extension', () => {
     registry?: ReturnType<typeof createRegistry>
     fetch?: (url: string) => Response | Promise<Response>
     isIdle?: boolean
+    hasUI?: boolean
+    mode?: string
+    projectTrusted?: boolean
     modelsJson?: unknown
   }
 
@@ -138,10 +143,15 @@ describe('model info extension', () => {
     modelInfo(pi as unknown as ExtensionAPI)
 
     const registry = options.registry ?? createRegistry()
+    const notifications: string[] = []
+    const mode = options.mode ?? 'tui'
     const context = {
       cwd: workspace.cwd,
       modelRegistry: registry as unknown as ModelRegistry,
+      hasUI: options.hasUI ?? (mode === 'tui' || mode === 'rpc'),
+      mode,
       isIdle: () => options.isIdle ?? true,
+      isProjectTrusted: () => options.projectTrusted ?? true,
     }
     const emit = (event: string): void => {
       for (const handler of handlers.get(event) ?? []) {
@@ -150,7 +160,15 @@ describe('model info extension', () => {
     }
     const summary = async (args = ''): Promise<string> => {
       let message = ''
-      await commandHandler?.(args, { ...context, ui: { notify: (text: string) => (message = text) } })
+      await commandHandler?.(args, {
+        ...context,
+        ui: {
+          notify: (text: string) => {
+            message = text
+            notifications.push(text)
+          },
+        },
+      })
 
       return message
     }
@@ -159,6 +177,7 @@ describe('model info extension', () => {
       emit,
       fetch,
       natives,
+      notifications,
       pi,
       registrations,
       summary,
@@ -207,6 +226,56 @@ describe('model info extension', () => {
 
       expect(harness.registrations).toHaveLength(0)
       expect(await harness.summary()).toContain('relay: skipped')
+    })
+
+    it('ignores untrusted project config and warns until the project is trusted', async () => {
+      const cacheDir = join(workspace.cwd, 'untrusted-cache')
+      const projectPath = projectConfigPath(workspace.cwd)
+      writeFile(projectPath, { providers: { relay: {} }, cache: { dir: cacheDir } })
+
+      const untrusted = setup({ config: { providers: {} }, projectTrusted: false })
+      untrusted.start()
+      await settle()
+
+      expect(untrusted.warnings()).toContain(`${projectPath} is ignored until Pi trusts this project`)
+      expect(untrusted.fetch).not.toHaveBeenCalled()
+      expect(untrusted.registrations).toHaveLength(0)
+      expect(existsSync(cacheDir)).toBe(false)
+
+      vi.restoreAllMocks()
+      const trusted = setup({ config: { providers: {} }, projectTrusted: true })
+      trusted.start()
+      await settle()
+
+      expect(trusted.warnings()).toBe('')
+      expect(trusted.registrations).toHaveLength(1)
+      expect(existsSync(cacheDir)).toBe(true)
+    })
+
+    it('notifies for /model-info in rpc mode', async () => {
+      const harness = setup({ mode: 'rpc', hasUI: true })
+      harness.start()
+      await settle()
+
+      expect(await harness.summary()).toContain('relay:')
+      expect(harness.notifications).toHaveLength(1)
+    })
+
+    it('skips notify without UI while still refreshing the catalog', async () => {
+      let online = false
+      const harness = setup({
+        hasUI: false,
+        mode: 'print',
+        fetch: url => (online ? json(url.includes('pi.dev') ? piDevPayload : {}) : new Response('', { status: 503 })),
+      })
+      harness.start()
+      await settle()
+      expect(harness.registrations).toHaveLength(0)
+
+      online = true
+      await harness.summary('refresh')
+      expect(harness.registrations).toHaveLength(1)
+      expect(harness.notifications).toEqual([])
     })
   })
 

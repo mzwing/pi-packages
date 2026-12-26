@@ -120,9 +120,9 @@ export default function sessionHub(pi: ExtensionAPI): void {
     }
   })
 
-  // Print mode exits once settled, so mail that arrived too late to steer the run is handed over here
+  // Headless runs without UI exit once settled, so mail that arrived too late to steer the run is handed over here
   pi.on('agent_before_settle', (event, ctx) => {
-    if (ctx.mode !== 'print' || event.outcome !== 'completed' || current === undefined) {
+    if (ctx.hasUI || event.outcome !== 'completed' || current === undefined) {
       return
     }
     const late = readQueue(current.record.id).filter(mail => !pending.has(mail.id))
@@ -141,10 +141,10 @@ export default function sessionHub(pi: ExtensionAPI): void {
 
   pi.on('agent_settled', (event, ctx) => {
     confirm(ctx)
-    if (ctx.mode === 'print') {
+    if (!ctx.hasUI) {
       stopDelivery()
-    } else if (event.aborted && ctx.mode === 'tui') {
-      // Stopping a run in the TUI empties Pi's steering queue, dropping mail the run had not reached
+    } else if (event.aborted) {
+      // Stopping a run in the TUI or an RPC client empties Pi's steering queue, dropping mail the run had not reached
       pending.clear()
       deliver(ctx.sessionManager.getSessionId(), false)
     }
@@ -172,6 +172,9 @@ export default function sessionHub(pi: ExtensionAPI): void {
   pi.registerCommand('sessions', {
     description: 'List running sessions, or show the transcript of the session whose id follows',
     handler: async (args, ctx) => {
+      if (!ctx.hasUI) {
+        return
+      }
       const id = args.trim()
       if (id === '') {
         ctx.ui.notify(await describeSessions(ctx), 'info')

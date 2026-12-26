@@ -12,6 +12,7 @@ export interface SessionOptions {
   cwd: string
   sessionId: string
   mode?: string
+  hasUI?: boolean
   /** Value of the --governor-store flag, as an executor is started with */
   store?: string
 }
@@ -40,9 +41,11 @@ export function loadGovernor(options: SessionOptions): Governor {
   const statuses: (string | undefined)[] = []
   const sent: { message: { content: string }; options: unknown }[] = []
   const abort = vi.fn<() => void>()
+  const mode = options.mode ?? 'tui'
   const context = {
     cwd: options.cwd,
-    mode: options.mode ?? 'tui',
+    mode,
+    hasUI: options.hasUI ?? (mode === 'tui' || mode === 'rpc'),
     abort,
     ui: {
       notify: (message: string, type: string) => notices.push({ message, type }),

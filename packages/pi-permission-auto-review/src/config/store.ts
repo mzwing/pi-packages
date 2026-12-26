@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
+import { CONFIG_DIR_NAME, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { configSchemaUrl, extensionId, mergeConfig, parseConfigFile, validateConfigFile } from './config.js'
 
 export type ConfigScope = 'global' | 'project'
@@ -27,7 +27,7 @@ export function describeError(error: unknown): string {
 export function configPath(cwd: string, scope: ConfigScope): string {
   return scope === 'global'
     ? join(getAgentDir(), 'extensions', extensionId, 'config.json')
-    : join(cwd, '.pi', 'extensions', extensionId, 'config.json')
+    : join(cwd, CONFIG_DIR_NAME, 'extensions', extensionId, 'config.json')
 }
 
 function readSource(path: string): string | undefined {

@@ -169,4 +169,47 @@ describe('session hub extension', () => {
     expect(readQueue('worker')).toHaveLength(1)
     await hub.emit('session_shutdown', {}, tui)
   })
+
+  it('re-delivers steered mail on abort and leaves late mail queued in an RPC session', async () => {
+    const hub = loadHub()
+    const rpc = sessionContext({ id: 'worker', mode: 'rpc' })
+    await hub.emit('session_start', {}, rpc)
+    await sendMail(outgoing('urgent'))
+    await vi.waitFor(() => expect(hub.sent).toHaveLength(1))
+
+    await hub.emit('agent_settled', { aborted: true }, rpc)
+    expect(hub.sent.map(sent => sent.options)).toEqual([
+      { triggerTurn: true, deliverAs: 'steer' },
+      { triggerTurn: false },
+    ])
+    expect(readQueue('worker').map(mail => mail.body)).toEqual(['urgent'])
+
+    queueSilently({ ...outgoing('late'), id: 'late-rpc', sentAt: 1 })
+    expect(await hub.emit('agent_before_settle', { outcome: 'completed' }, rpc)).toEqual([undefined])
+    expect(readQueue('worker').map(mail => mail.body)).toEqual(expect.arrayContaining(['urgent', 'late']))
+    await hub.emit('session_shutdown', {}, rpc)
+  })
+
+  it('hands late mail over and stops delivery in a headless json session', async () => {
+    const hub = loadHub()
+    const json = sessionContext({ id: 'worker', mode: 'json' })
+    await hub.emit('session_start', {}, json)
+    const late = { ...outgoing('late'), id: 'late-json', sentAt: 1 }
+    queueSilently(late)
+
+    const [result] = await hub.emit('agent_before_settle', { outcome: 'completed' }, json)
+    expect(result).toMatchObject({
+      continue: true,
+      entries: [{ type: 'custom_message', customType: 'session-hub:message', details: { mailId: 'late-json' } }],
+    })
+
+    await hub.emit(
+      'agent_settled',
+      { aborted: false },
+      sessionContext({ id: 'worker', mode: 'json', entries: [written(late)] }),
+    )
+    expect(readQueue('worker')).toEqual([])
+    expect((await sendMail(outgoing('after-settle'))).woke).toBe(false)
+    await hub.emit('session_shutdown', {}, json)
+  })
 })

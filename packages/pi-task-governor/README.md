@@ -24,7 +24,7 @@ Run `/governor coordinate` in the main workspace of a jj repository. That sessio
 
 Governed sessions other than the coordinator cannot run `git`, `jj` or `pi`, the coordinator works without Pi's edit and write tools and without pi-subagents' agents, and the session that declared or worked a task cannot pass its review. These rules stop a model's habits and slips, not one set on getting around them.
 
-`/governor` shows the task tree. `/governor pause` and `/governor resume` stop and restart launching executors, `/governor unlock [minutes]` lifts the `git`, `jj` and `pi` block in the current session for 30 minutes or the given number (`0` restores it), and `/governor handoff` continues coordinating in a fresh session, which the governor suggests once the coordinator has run `roles.coordinator.maxTurns` turns. These commands work only in Pi's interactive TUI.
+`/governor` shows the task tree. `/governor pause` and `/governor resume` stop and restart launching executors, `/governor unlock [minutes]` lifts the `git`, `jj` and `pi` block in the current session for 30 minutes or the given number (`0` restores it), and `/governor handoff` continues coordinating in a fresh session, which the governor suggests once the coordinator has run `roles.coordinator.maxTurns` turns. These commands require an interactive UI session (TUI or RPC) and do nothing in headless runs.
 
 Tasks are kept in `.jj/pi-task-governor/` inside the repository, out of version control.
 

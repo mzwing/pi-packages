@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
+import { CONFIG_DIR_NAME, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
 
@@ -159,7 +159,7 @@ function readScope(path: string, issues: string[]): ConfigFile | undefined {
 export function configPaths(repoRoot: string): { global: string; project: string } {
   return {
     global: join(getAgentDir(), 'extensions', extensionId, 'config.json'),
-    project: join(repoRoot, '.pi', 'extensions', extensionId, 'config.json'),
+    project: join(repoRoot, CONFIG_DIR_NAME, 'extensions', extensionId, 'config.json'),
   }
 }
 

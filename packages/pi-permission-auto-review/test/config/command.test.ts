@@ -1,7 +1,7 @@
 import type { AutoReviewConfig } from '../../src/config/config.js'
 import type { LoadConfigResult } from '../../src/config/store.js'
 import type { ExtensionAPI, ExtensionCommandContext, RegisteredCommand } from '@earendil-works/pi-coding-agent'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { registerAutoReviewCommand } from '../../src/config/command.js'
 import { configPath, loadConfig } from '../../src/config/store.js'
@@ -13,7 +13,12 @@ describe('/permission-auto-review', () => {
   const workspace = useWorkspace()
 
   /** Answers the settings menu with `picks` in order, then saves; other dialogs come from `answers` by title */
-  function setup(picks: string[], answers: Record<string, string> = {}, projectTrusted = true) {
+  function setup(
+    picks: string[],
+    answers: Record<string, string> = {},
+    projectTrusted = true,
+    runtime: Partial<Pick<ExtensionCommandContext, 'mode' | 'hasUI'>> = {},
+  ) {
     let activeConfig: AutoReviewConfig | undefined = loadConfig(workspace.cwd, projectTrusted).config
     const applyConfig = vi.fn((result: LoadConfigResult) => {
       activeConfig = result.config
@@ -40,13 +45,18 @@ describe('/permission-auto-review', () => {
 
       return field === undefined ? 'Save changes' : options.find(option => option.startsWith(field))
     })
+    const confirm = vi.fn(async () => true)
+    const input = vi.fn(async () => answers['input'])
+    const editor = vi.fn(async () => answers['editor'])
     const reload = vi.fn()
     const notify = vi.fn()
+    const mode = runtime.mode ?? 'tui'
     const context = {
       cwd: workspace.cwd,
-      mode: 'tui',
+      mode,
+      hasUI: runtime.hasUI ?? (mode === 'tui' || mode === 'rpc'),
       modelRegistry: { getAll: () => [] },
-      ui: { select, input: async () => answers['input'], editor: async () => answers['editor'], notify },
+      ui: { select, confirm, input, editor, notify },
       waitForIdle: async () => {},
       isProjectTrusted: () => projectTrusted,
       reload,
@@ -57,6 +67,10 @@ describe('/permission-auto-review', () => {
       activeConfig: () => activeConfig,
       applyConfig,
       menus,
+      select,
+      confirm,
+      input,
+      editor,
       notify,
       reload,
     }
@@ -218,5 +232,64 @@ describe('/permission-auto-review', () => {
     expect(harness.menus[0]).toContain('Retries: 0 (source: project; project: override)')
     expect(harness.menus[0]).toContain('Attempt timeout: 60000 ms (source: global; project: inherit)')
     expect(harness.activeConfig()).toMatchObject({ maxRetries: 7, attemptTimeoutMs: 60_000 })
+  })
+
+  it('edits, saves, and resets config in rpc mode when hasUI is true', async () => {
+    const harness = setup(
+      ['Provider:'],
+      {
+        'Select configuration scope': 'Global configuration',
+        'Select configuration scope to reset': 'Global configuration',
+        'Configure Provider': 'Enter custom value...',
+        input: 'review-proxy',
+      },
+      true,
+      { mode: 'rpc', hasUI: true },
+    )
+    await harness.run('')
+
+    expect(stored('global')).toMatchObject({ provider: 'review-proxy' })
+    expect(harness.applyConfig).toHaveBeenCalledOnce()
+    expect(harness.activeConfig()).toMatchObject({ provider: 'review-proxy' })
+    expect(harness.reload).not.toHaveBeenCalled()
+
+    await harness.run('reset')
+
+    expect(harness.confirm).toHaveBeenCalledOnce()
+    expect(existsSync(configPath(workspace.cwd, 'global'))).toBe(false)
+    expect(harness.applyConfig).toHaveBeenCalledTimes(2)
+    expect(harness.activeConfig()).toMatchObject({ provider: 'openai-codex' })
+    expect(harness.reload).not.toHaveBeenCalled()
+  })
+
+  it('warns without opening dialogs or modifying config when hasUI is false', async () => {
+    const global = configPath(workspace.cwd, 'global')
+    writeFile(global, { provider: 'review-proxy' })
+    const harness = setup(
+      ['Provider:'],
+      {
+        'Select configuration scope': 'Global configuration',
+        'Configure Provider': 'Enter custom value...',
+        input: 'changed-proxy',
+      },
+      true,
+      { mode: 'print', hasUI: false },
+    )
+
+    await harness.run('')
+    expect(harness.notify).toHaveBeenCalledWith('/permission-auto-review requires an interactive UI.', 'warning')
+
+    await harness.run('reset global')
+    expect(harness.notify).toHaveBeenLastCalledWith(
+      '/permission-auto-review reset requires an interactive UI.',
+      'warning',
+    )
+
+    expect(harness.select).not.toHaveBeenCalled()
+    expect(harness.confirm).not.toHaveBeenCalled()
+    expect(harness.input).not.toHaveBeenCalled()
+    expect(harness.editor).not.toHaveBeenCalled()
+    expect(harness.applyConfig).not.toHaveBeenCalled()
+    expect(stored('global')).toMatchObject({ provider: 'review-proxy' })
   })
 })

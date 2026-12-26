@@ -50,7 +50,7 @@ export function leaseIsFree(state: State, sessionId: string): boolean {
   return state.lease === undefined || state.lease.sessionId === sessionId || !isAlive(state.lease.pid)
 }
 
-/** A TUI session takes back its own lease unless another live process holds it, and takes over one its process handed off */
+/** An interactive session takes back its own lease unless another live process holds it, and takes over one its process handed off */
 export function resumesLease(state: State, sessionId: string): boolean {
   const lease = state.lease
   if (lease?.pid === process.pid) {

@@ -26,7 +26,7 @@ type VerdictTally = Record<ReviewerVerdict['kind'], number>
 /** One reviewer per applied config, so a config change swaps the registered link without a reload */
 interface Generation {
   /** The session's live context: `signal` and `ui` are read when used, not when the generation is made */
-  runtime: Pick<ExtensionContext, 'modelRegistry' | 'sessionManager' | 'signal' | 'ui'>
+  runtime: Pick<ExtensionContext, 'hasUI' | 'modelRegistry' | 'sessionManager' | 'signal' | 'ui'>
   config: AutoReviewConfig | undefined
   controller: AbortController
   resetTurn: () => void
@@ -71,7 +71,9 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
   let warnedMissingSessionId = false
 
   function renderStatus(current: Generation): void {
-    current.runtime.ui.setStatus(extensionId, statusText(current, tally))
+    if (current.runtime.hasUI) {
+      current.runtime.ui.setStatus(extensionId, statusText(current, tally))
+    }
   }
 
   function createGeneration(runtime: Generation['runtime'], config: AutoReviewConfig | undefined): Generation {
@@ -210,7 +212,9 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
   })
 
   pi.on('session_shutdown', (_event, ctx) => {
-    ctx.ui.setStatus(extensionId, undefined)
+    if (ctx.hasUI) {
+      ctx.ui.setStatus(extensionId, undefined)
+    }
     retire(generation)
     generation = undefined
     sessionId = undefined

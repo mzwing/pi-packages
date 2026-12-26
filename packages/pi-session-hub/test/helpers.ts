@@ -39,14 +39,18 @@ export function useAgentDir(): { root: string } {
 export interface SessionOptions {
   id: string
   mode?: string
+  hasUI?: boolean
   entries?: SessionEntry[]
   leafId?: string | null
 }
 
 export function sessionContext(options: SessionOptions): Record<string, unknown> {
+  const mode = options.mode ?? 'tui'
+
   return {
     cwd: '/project',
-    mode: options.mode ?? 'tui',
+    mode,
+    hasUI: options.hasUI ?? (mode === 'tui' || mode === 'rpc'),
     sessionManager: {
       getSessionId: () => options.id,
       getSessionFile: () => `/sessions/${options.id}.jsonl`,

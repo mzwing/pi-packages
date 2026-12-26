@@ -29,7 +29,7 @@ When a turn diverges, a row above the editor names both models, and the first su
 
 ## Configuration
 
-Optional. `~/.pi/agent/extensions/pi-codex-downgrade-detector/config.json` and `.pi/extensions/pi-codex-downgrade-detector/config.json` are merged, the project over the global one.
+Optional. `~/.pi/agent/extensions/pi-codex-downgrade-detector/config.json` and `.pi/extensions/pi-codex-downgrade-detector/config.json` are merged, the project over the global one; the project file is read only once Pi trusts the project.
 
 | Field         | Default            | Description                                                         |
 | ------------- | ------------------ | ------------------------------------------------------------------- |

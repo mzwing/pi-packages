@@ -14,11 +14,16 @@ vi.mock(import('@mzwing/pi-session-hub/api'), async importOriginal => ({
 describe('governor extension', () => {
   const workspace = useWorkspace()
 
-  it('leaves an ungoverned repository alone until a TUI session coordinates it', async () => {
-    const headless = loadGovernor({ cwd: workspace.repo, sessionId: 'print-session', mode: 'print' })
-    await headless.start()
-    await headless.command('coordinate')
-    expect(headless.notices).toEqual([])
+  it('leaves an ungoverned repository alone until an interactive session coordinates it', async () => {
+    const print = loadGovernor({ cwd: workspace.repo, sessionId: 'print-session', mode: 'print' })
+    await print.start()
+    await print.command('coordinate')
+    expect(print.notices).toEqual([])
+
+    const json = loadGovernor({ cwd: workspace.repo, sessionId: 'json-session', mode: 'json' })
+    await json.start()
+    await json.command('coordinate')
+    expect(json.notices).toEqual([])
 
     const governor = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
     await governor.start()
@@ -238,5 +243,49 @@ describe('governor extension', () => {
 
     expect(readState(storeDirectory(workspace.repo)).lease).toEqual({ sessionId: 'fresh', pid: process.pid })
     expect(fresh.active()).toContain('task_answer')
+  })
+
+  it('lets an RPC session coordinate, pause and resume with notices, and reclaim leases while blocking json mode', async () => {
+    const rpc = loadGovernor({ cwd: workspace.repo, sessionId: 'rpc-boss', mode: 'rpc' })
+    await rpc.start()
+    await rpc.command('coordinate')
+    const store = storeDirectory(workspace.repo)
+    await rpc.command('pause')
+    expect(readState(store).paused).toBe(true)
+    await rpc.command('resume')
+    expect(readState(store).paused).toBe(false)
+
+    expect(readState(store).lease).toEqual({ sessionId: 'rpc-boss', pid: process.pid })
+    expect(rpc.active()).toContain('task_declare')
+    expect(rpc.notices).toEqual([
+      { message: 'This session now coordinates the repository.', type: 'info' },
+      { message: 'Paused launching executors.', type: 'info' },
+      { message: 'Resumed launching executors.', type: 'info' },
+    ])
+
+    updateState(store, state => {
+      state.lease = { sessionId: 'rpc-boss', pid: deadPid }
+    })
+    const jsonResume = loadGovernor({ cwd: workspace.repo, sessionId: 'rpc-boss', mode: 'json' })
+    await jsonResume.start()
+    expect(readState(store).lease).toEqual({ sessionId: 'rpc-boss', pid: deadPid })
+    expect(jsonResume.statuses).toEqual([])
+
+    const rpcResume = loadGovernor({ cwd: workspace.repo, sessionId: 'rpc-boss', mode: 'rpc' })
+    await rpcResume.start()
+    expect(readState(store).lease).toEqual({ sessionId: 'rpc-boss', pid: process.pid })
+    expect(rpcResume.active()).toContain('task_declare')
+
+    updateState(store, state => {
+      state.lease!.handoff = true
+    })
+    const jsonHandoff = loadGovernor({ cwd: workspace.repo, sessionId: 'json-fresh', mode: 'json' })
+    await jsonHandoff.start()
+    expect(readState(store).lease).toEqual({ sessionId: 'rpc-boss', pid: process.pid, handoff: true })
+
+    const rpcHandoff = loadGovernor({ cwd: workspace.repo, sessionId: 'rpc-fresh', mode: 'rpc' })
+    await rpcHandoff.start()
+    expect(readState(store).lease).toEqual({ sessionId: 'rpc-fresh', pid: process.pid })
+    expect(rpcHandoff.active()).toContain('task_answer')
   })
 })

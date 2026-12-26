@@ -107,7 +107,7 @@ export function renderReport(verdicts: readonly Verdict[]): string {
   return lines.join('\n')
 }
 
-export function renderConfig(config: DetectorConfig, paths: ConfigPaths): string {
+export function renderConfig(config: DetectorConfig, paths: ConfigPaths, projectTrusted = true): string {
   const tiers = Object.entries(config.tiers)
 
   return [
@@ -117,6 +117,6 @@ export function renderConfig(config: DetectorConfig, paths: ConfigPaths): string
     `tiers       : ${tiers.length > 0 ? tiers.map(([slug, rank]) => `${slug}=${rank}`).join(', ') : '(built-in only)'}`,
     '',
     `global  : ${paths.global}`,
-    `project : ${paths.project}`,
+    `project : ${paths.project}${projectTrusted ? '' : ' (ignored until Pi trusts this project)'}`,
   ].join('\n')
 }

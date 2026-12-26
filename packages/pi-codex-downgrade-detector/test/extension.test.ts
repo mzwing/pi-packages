@@ -1,20 +1,25 @@
 import type { DetectorConfig } from '../src/config.js'
-import type { Harness, RegistryModel } from './helpers.js'
+import type { Harness, HarnessOptions, RegistryModel } from './helpers.js'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configPaths } from '../src/config.js'
 import { assistantMessage, createHarness, createRegistry, useWorkspace, writeFile } from './helpers.js'
 
 describe('codex downgrade detector', () => {
   const workspace = useWorkspace()
 
-  function start(config?: Partial<DetectorConfig>, models?: RegistryModel[]): Harness {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function start(config?: Partial<DetectorConfig>, models?: RegistryModel[], options?: HarnessOptions): Harness {
     if (config !== undefined) {
       writeFile(configPaths(workspace.cwd).global, config)
     }
     const harness = createHarness(
       workspace.cwd,
       createRegistry(models ?? [{ id: 'gpt-6-astra', provider: 'openai-codex' }]),
+      options,
     )
     harness.emit('session_start', {})
 
@@ -133,5 +138,52 @@ describe('codex downgrade detector', () => {
     respond(harness, {}, assistantMessage({ model: 'auto', api: 'pi-virtual' }))
 
     expect(harness.ui.statuses).toEqual(['· codex'])
+  })
+
+  it('ignores untrusted project config, warns, and marks it ignored in show output', async () => {
+    const paths = configPaths(workspace.cwd)
+    writeFile(paths.project, { providers: ['other'], notify: false })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const harness = start(undefined, undefined, { projectTrusted: false })
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`${paths.project} is ignored until Pi trusts this project`),
+    )
+
+    respond(harness, { 'openai-model': 'gpt-5.6-luna' }, assistantMessage())
+    expect(harness.ui.statuses.at(-1)).toBe('↓ codex')
+    expect(harness.ui.notifications).toEqual([{ message: 'codex-downgrade: gpt-6-astra→gpt-5.6-luna', type: 'error' }])
+
+    await harness.runCommand('show')
+    expect(harness.ui.notifications.at(-1)?.message).toContain(
+      `project : ${paths.project} (ignored until Pi trusts this project)`,
+    )
+  })
+
+  it('skips UI calls and never accesses theme when hasUI is false', async () => {
+    const harness = start(undefined, undefined, { hasUI: false, mode: 'print' })
+    respond(harness, { 'openai-model': 'gpt-5.6-luna' }, assistantMessage())
+    await harness.runCommand()
+    await harness.runCommand('show')
+    harness.emit('session_shutdown', {})
+
+    expect(harness.ui.statuses).toEqual([])
+    expect(harness.ui.widgets).toEqual([])
+    expect(harness.ui.notifications).toEqual([])
+  })
+
+  it('emits status, widget, alert, and command notifications in rpc mode', async () => {
+    const harness = start(undefined, undefined, { mode: 'rpc', hasUI: true })
+    respond(harness, { 'openai-model': 'gpt-5.6-luna' }, assistantMessage())
+    await harness.runCommand('show')
+
+    expect(harness.ui.statuses).toEqual(['· codex', '↓ codex'])
+    expect(harness.ui.widgets.at(-1)).toEqual(['↓ codex gpt-6-astra→gpt-5.6-luna (openai-model header)'])
+    expect(harness.ui.notifications[0]).toEqual({
+      message: 'codex-downgrade: gpt-6-astra→gpt-5.6-luna',
+      type: 'error',
+    })
+    expect(harness.ui.notifications[1]?.type).toBe('info')
+    expect(harness.ui.notifications[1]?.message).toContain('providers   : openai-codex')
   })
 })

@@ -209,7 +209,7 @@ export function registerCoordinatorTools(pi: ExtensionAPI, host: Host): void {
   )
 }
 
-/** Makes this TUI session the repository's coordinator, which also starts governing the repository */
+/** Makes this interactive session the repository's coordinator, which also starts governing the repository */
 export function coordinate(pi: ExtensionAPI, ctx: ExtensionCommandContext): Runtime {
   const repoRoot = findRepoRoot(ctx.cwd)
   if (repoRoot === undefined) {

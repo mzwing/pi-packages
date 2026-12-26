@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildJsonSchema, loadConfig } from '../src/config.js'
+import { buildJsonSchema, loadConfig, projectConfigPath } from '../src/config.js'
 import { useWorkspace, writeFile } from './helpers.js'
 
 describe('loadConfig', () => {
@@ -45,6 +45,24 @@ describe('loadConfig', () => {
     const { config } = load({ providers: {}, rules: [{ id: 'long', kind: 'suffix', value: '-preview-free' }] })
 
     expect(config?.suffixRules.map(rule => rule.id)).toEqual(['long', 'free-dash', 'free-colon'])
+  })
+
+  it('ignores the project config until the project is trusted', () => {
+    writeFile(globalPath(), { providers: { base: {} } })
+    writeFile(projectConfigPath(workspace.cwd), {
+      providers: { relay: {} },
+      cache: { dir: join(workspace.cwd, 'untrusted-cache') },
+    })
+
+    const untrusted = loadConfig(workspace.cwd, false)
+    expect(untrusted.issues).toEqual([])
+    expect([...(untrusted.config?.providers.keys() ?? [])]).toEqual(['base'])
+    expect(untrusted.config?.cache.dir).toBeUndefined()
+
+    const trusted = loadConfig(workspace.cwd, true)
+    expect(trusted.issues).toEqual([])
+    expect([...(trusted.config?.providers.keys() ?? [])]).toEqual(['relay'])
+    expect(trusted.config?.cache.dir).toBe(join(workspace.cwd, 'untrusted-cache'))
   })
 })
 

@@ -2,7 +2,7 @@ import type { SourceId } from './catalog/sources.js'
 import type { MetadataOverride, ModelCompat } from './metadata/merge.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getAgentDir } from '@earendil-works/pi-coding-agent'
+import { CONFIG_DIR_NAME, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
 // Node's `--experimental-strip-types` needs the `.ts` extension when `scripts/generate-schema.ts` imports this module
@@ -302,12 +302,16 @@ function resolve(config: v.InferOutput<typeof fileSchema>, issue: (message: stri
   }
 }
 
-export function loadConfig(cwd: string): LoadedConfig {
+export function projectConfigPath(cwd: string): string {
+  return join(cwd, CONFIG_DIR_NAME, 'extensions', extensionId, 'config.json')
+}
+
+export function loadConfig(cwd: string, projectTrusted = true): LoadedConfig {
   const globalPath = join(getAgentDir(), 'extensions', extensionId, 'config.json')
-  const projectPath = join(cwd, '.pi', 'extensions', extensionId, 'config.json')
+  const projectPath = projectConfigPath(cwd)
   const issues: string[] = []
   const global = readScope(globalPath, issues)
-  const project = readScope(projectPath, issues)
+  const project = projectTrusted ? readScope(projectPath, issues) : {}
   if (global === undefined || project === undefined) {
     return { config: undefined, issues }
   }

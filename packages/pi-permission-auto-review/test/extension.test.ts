@@ -92,6 +92,7 @@ describe('permission auto-review extension', () => {
     const setStatus = vi.fn()
     const context = {
       cwd: workspace.cwd,
+      hasUI: true,
       modelRegistry: registry,
       sessionManager: { getBranch: () => [], getSessionId: () => rootSessionId },
       ui: { setStatus },
@@ -114,7 +115,6 @@ describe('permission auto-review extension', () => {
         await command?.handler(args, {
           ...context,
           mode: 'tui',
-          hasUI: true,
           ui: { confirm: async () => true, notify },
           waitForIdle: async () => {},
         } as never)

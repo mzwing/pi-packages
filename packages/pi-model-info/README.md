@@ -12,7 +12,7 @@ pi install npm:@mzwing/pi-model-info
 
 ## Usage
 
-Nothing happens until a provider is opted in, in `~/.pi/agent/extensions/pi-model-info/config.json` or `.pi/extensions/pi-model-info/config.json` (the project wins):
+Nothing happens until a provider is opted in, in `~/.pi/agent/extensions/pi-model-info/config.json` or `.pi/extensions/pi-model-info/config.json` (the project wins once Pi trusts the project):
 
 ```json
 {

@@ -23,6 +23,23 @@ describe('loadConfig', () => {
     expect(config).toEqual(defaultConfig)
     expect(issues).toEqual([expect.stringContaining(paths.project)])
   })
+
+  it('ignores the project scope until the project is trusted', () => {
+    const paths = configPaths(workspace.cwd)
+    writeFile(paths.global, { providers: ['openai-codex'], notify: true })
+    writeFile(paths.project, { providers: ['other'], notify: false, tiers: { 'relay-house': 5 } })
+
+    const untrusted = loadConfig(workspace.cwd, false)
+    expect(untrusted.issues).toEqual([])
+    expect(untrusted.config.providers).toEqual(['openai-codex'])
+    expect(untrusted.config.notify).toBe(true)
+    expect(untrusted.config.tiers).toEqual({})
+
+    const trusted = loadConfig(workspace.cwd, true)
+    expect(trusted.config.providers).toEqual(['other'])
+    expect(trusted.config.notify).toBe(false)
+    expect(trusted.config.tiers).toEqual({ 'relay-house': 5 })
+  })
 })
 
 it('publishes the schema the config is validated with', () => {

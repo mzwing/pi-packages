@@ -44,6 +44,12 @@ export function createRegistry(models: RegistryModel[]): ModelRegistry {
   } as unknown as ModelRegistry
 }
 
+export interface HarnessOptions {
+  hasUI?: boolean
+  mode?: string
+  projectTrusted?: boolean
+}
+
 export interface Harness {
   ui: {
     statuses: (string | undefined)[]
@@ -52,27 +58,43 @@ export interface Harness {
   }
   context: { thinkingLevel: string | undefined }
   emit: (event: string, payload: unknown) => void
+  runCommand: (args?: string) => Promise<void>
 }
 
-export function createHarness(cwd: string, registry: ModelRegistry): Harness {
+export function createHarness(cwd: string, registry: ModelRegistry, options: HarnessOptions = {}): Harness {
+  const mode = options.mode ?? 'tui'
+  const hasUI = options.hasUI ?? (mode === 'tui' || mode === 'rpc')
+  const projectTrusted = options.projectTrusted ?? true
   const handlers = new Map<string, ((event: unknown, context: unknown) => void)[]>()
+  let commandHandler: ((args: string, context: unknown) => Promise<void>) | undefined
   const ui: Harness['ui'] = { statuses: [], widgets: [], notifications: [] }
   const context = {
     ui: {
       setStatus: (_key: string, text: string | undefined) => ui.statuses.push(text),
       setWidget: (_key: string, content: string[] | undefined) => ui.widgets.push(content),
       notify: (message: string, type?: string) => ui.notifications.push({ message, type }),
-      theme: plainTheme,
+      get theme(): Pick<Theme, 'fg'> {
+        if (!hasUI) {
+          throw new Error('theme accessed when hasUI is false')
+        }
+
+        return plainTheme
+      },
     },
+    hasUI,
+    mode,
     cwd,
     modelRegistry: registry,
     thinkingLevel: undefined as string | undefined,
+    isProjectTrusted: () => projectTrusted,
   }
   const pi = {
     on(event: string, handler: (event: unknown, context: unknown) => void) {
       handlers.set(event, [...(handlers.get(event) ?? []), handler])
     },
-    registerCommand() {},
+    registerCommand(_name: string, command: { handler: (args: string, context: unknown) => Promise<void> }) {
+      commandHandler = command.handler
+    },
   }
   codexDowngradeDetector(pi as unknown as ExtensionAPI)
 
@@ -83,6 +105,9 @@ export function createHarness(cwd: string, registry: ModelRegistry): Harness {
       for (const handler of handlers.get(event) ?? []) {
         handler(payload, context)
       }
+    },
+    async runCommand(args = '') {
+      await commandHandler?.(args, context)
     },
   }
 }

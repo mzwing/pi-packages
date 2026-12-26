@@ -319,8 +319,8 @@ function notifyActivation(
 }
 
 async function openSettingsMenu(ctx: ExtensionCommandContext, controller: AutoReviewCommandController): Promise<void> {
-  if (ctx.mode !== 'tui') {
-    ctx.ui.notify(`/${commandName} requires interactive TUI mode.`, 'warning')
+  if (!ctx.hasUI) {
+    ctx.ui.notify(`/${commandName} requires an interactive UI.`, 'warning')
 
     return
   }
@@ -431,8 +431,8 @@ async function resetConfig(
   controller: AutoReviewCommandController,
   requested: string | undefined,
 ): Promise<void> {
-  if (ctx.mode !== 'tui') {
-    ctx.ui.notify(`/${commandName} reset requires interactive TUI mode.`, 'warning')
+  if (!ctx.hasUI) {
+    ctx.ui.notify(`/${commandName} reset requires an interactive UI.`, 'warning')
 
     return
   }

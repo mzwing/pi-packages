@@ -1,5 +1,25 @@
 # @mzwing/pi-task-governor
 
+## 0.7.0
+
+### Minor Changes
+
+- [`97698e9`](https://github.com/mzwing/pi-packages/commit/97698e9bd741304e7e92869fc7b779058a248aa0) Thanks [@mzwing](https://github.com/mzwing)! - Add worker-role presets and runtime preset switching
+  
+  Add declarative `preset` and `presets.<name>` config fields (merged preset by preset and role by role, with `null` clearing inherited optional fields and `preset`), optional `/governor coordinate [preset]`, and `/governor preset` commands (picker, switching, `show`/`list`, `clear`, `reset`, and `role` overrides) persisted in `.jj/pi-task-governor/state.json` without modifying `config.json`.
+
+### Patch Changes
+
+- [`fe5b8c6`](https://github.com/mzwing/pi-packages/commit/fe5b8c6780a7da923de77fb2f44165e9fd88c981) Thanks [@mzwing](https://github.com/mzwing)! - Adapt to Pi 1.12.0 and session-hub mailEvent, harden guards and subprocesses, and optimize scheduling
+  
+  Raise Pi peer dependencies to ^1.12.0 and typebox peer dependency to ^1.3.27, and import mailEvent from @mzwing/pi-session-hub/api.
+  
+  Dispose ModelRuntime on child session exit, keep leading @ and decode lowercase file:// URLs safely in the write guard, resolve symlinks with POSIX traversal and verify actual mutation targets via governEdit and governWrite, guard stale-lock recovery with lock.reclaim and owner tokens, run subprocesses in killable process groups with timeouts, capped stderr, and bounded post-SIGKILL stream settlement, stream diffPreview within line and byte limits, isolate persistent sign-off failures with backoff, bound overlappingTasks concurrency, apply slot caps to relaunches and new starts, and build statusText in a single pass.
+
+- [`7d2fbf8`](https://github.com/mzwing/pi-packages/commit/7d2fbf8425f944668fb4192f41b76d90f0a6183d) Thanks [@mzwing](https://github.com/mzwing)! - Align UI mode checks, project trust gating, and project config directory lookup with Pi extension standards for RPC hosts such as Paseo
+- Updated dependencies [[`fe5b8c6`](https://github.com/mzwing/pi-packages/commit/fe5b8c6780a7da923de77fb2f44165e9fd88c981), [`7d2fbf8`](https://github.com/mzwing/pi-packages/commit/7d2fbf8425f944668fb4192f41b76d90f0a6183d)]:
+  - @mzwing/pi-session-hub@0.5.0
+
 ## 0.6.1
 
 ### Patch Changes

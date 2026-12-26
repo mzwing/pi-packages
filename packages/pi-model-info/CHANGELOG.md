@@ -1,5 +1,15 @@
 # @mzwing/pi-model-info
 
+## 0.7.3
+
+### Patch Changes
+
+- [`fe5b8c6`](https://github.com/mzwing/pi-packages/commit/fe5b8c6780a7da923de77fb2f44165e9fd88c981) Thanks [@mzwing](https://github.com/mzwing)! - Adapt to Pi 1.12.0, skip non-chat models.json entries, and refine cache handling
+  
+  Raise Pi peer dependencies to ^1.12.0, skip non-chat models.json entries (image and classifier), remove the obsolete samplingParamsByThinkingLevel workaround, write cache temp files with PID and UUID atomically, reuse only cache hits from preloaded, and simplify internal modules and naming.
+
+- [`7d2fbf8`](https://github.com/mzwing/pi-packages/commit/7d2fbf8425f944668fb4192f41b76d90f0a6183d) Thanks [@mzwing](https://github.com/mzwing)! - Align UI mode checks, project trust gating, and project config directory lookup with Pi extension standards for RPC hosts such as Paseo
+
 ## 0.7.2
 
 ### Patch Changes

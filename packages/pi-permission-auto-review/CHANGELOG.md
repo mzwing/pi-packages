@@ -1,5 +1,21 @@
 # @mzwing/pi-permission-auto-review
 
+## 1.1.0
+
+### Minor Changes
+
+- [`fe5b8c6`](https://github.com/mzwing/pi-packages/commit/fe5b8c6780a7da923de77fb2f44165e9fd88c981) Thanks [@mzwing](https://github.com/mzwing)! - Adapt to Pi 1.12.0 and @gotgenes/pi-permission-system 58.x, rename ./review exports, and harden review handling
+  
+  Raise Pi peer dependencies to ^1.12.0 and @gotgenes/pi-permission-system peer support through ^58.0.0.
+  
+  Breaking change (minor): rename ./review subpath exports to lowerCamelCase (DEFAULT_CONFIG -> defaultConfig, FIXED_REVIEW_PROTOCOL -> fixedReviewProtocol, POLICY_REVISION -> policyRevision, CLAUDE_CODE_POLICY_REVISION -> claudeCodePolicyRevision, CLAUDE_CODE_THINKING_PROMPT -> claudeCodeThinkingPrompt).
+  
+  Fix VerdictTally for allow_units, skip event.excluded user bash entries, escalate contradictory <block> tags in fast-pass verdict parsing, refuse reset project when the project is untrusted, avoid re-serializing oversized transcript entries, scan findToolCallInput in reverse, switch the denial circuit breaker to an O(1) ring buffer, write config temp files with PID and UUID atomically, and short-circuit aborted model calls.
+
+### Patch Changes
+
+- [`7d2fbf8`](https://github.com/mzwing/pi-packages/commit/7d2fbf8425f944668fb4192f41b76d90f0a6183d) Thanks [@mzwing](https://github.com/mzwing)! - Align UI mode checks, project trust gating, and project config directory lookup with Pi extension standards for RPC hosts such as Paseo
+
 ## 1.0.2
 
 ### Patch Changes

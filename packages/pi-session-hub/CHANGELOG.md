@@ -1,5 +1,21 @@
 # @mzwing/pi-session-hub
 
+## 0.5.0
+
+### Minor Changes
+
+- [`fe5b8c6`](https://github.com/mzwing/pi-packages/commit/fe5b8c6780a7da923de77fb2f44165e9fd88c981) Thanks [@mzwing](https://github.com/mzwing)! - Adapt to Pi 1.12.0, rename mailEvent export, and tighten session file handling
+  
+  Raise Pi peer dependencies to ^1.12.0 and typebox peer dependency to ^1.3.27.
+  
+  Breaking change (0.y.z minor): rename the ./api export MAIL_EVENT to mailEvent.
+  
+  Validate session ids with assertValidSessionId (including Windows reserved device names), write atomic temp files with PID, UUID, and 0o600 permissions, track an incremental confirm cursor invalidated on session_tree, and walk readTranscript backwards with bounded text extraction.
+
+### Patch Changes
+
+- [`7d2fbf8`](https://github.com/mzwing/pi-packages/commit/7d2fbf8425f944668fb4192f41b76d90f0a6183d) Thanks [@mzwing](https://github.com/mzwing)! - Align UI mode checks, project trust gating, and project config directory lookup with Pi extension standards for RPC hosts such as Paseo
+
 ## 0.4.2
 
 ### Patch Changes

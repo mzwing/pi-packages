@@ -3,7 +3,7 @@ import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { MAIL_EVENT, readQueue, sendMail } from '../src/mail/mailbox.js'
+import { mailEvent, readQueue, sendMail } from '../src/mail/mailbox.js'
 import { findLiveSession } from '../src/sessions/registry.js'
 import { loadHub, sessionContext, useAgentDir } from './helpers.js'
 
@@ -62,7 +62,7 @@ describe('session hub extension', () => {
     expect(hub.sent[0]?.message).toMatchObject({ customType: 'session-hub:message', display: true })
     expect(hub.sent[0]?.message['content']).toContain('"Boss" (boss)')
     expect(hub.sent[0]?.message['content']).toContain('urgent')
-    expect(hub.events.map(event => event.channel)).toEqual([MAIL_EVENT, MAIL_EVENT])
+    expect(hub.events.map(event => event.channel)).toEqual([mailEvent, mailEvent])
     await hub.emit('session_shutdown', {}, tui)
   })
 
@@ -70,15 +70,37 @@ describe('session hub extension', () => {
     const hub = loadHub()
     await hub.emit('session_start', {}, sessionContext({ id: 'worker' }))
     const urgent = (await sendMail(outgoing('urgent'))).mail
-    await sendMail(outgoing('fyi', false))
+    const fyi = (await sendMail(outgoing('fyi', false))).mail
     await vi.waitFor(() => expect(hub.sent).toHaveLength(2))
-    const holding = sessionContext({ id: 'worker', entries: [written(urgent)] })
+    const holdingUrgent = sessionContext({ id: 'worker', entries: [written(urgent)] })
 
-    await hub.emit('agent_settled', { aborted: false }, holding)
+    await hub.emit('agent_settled', { aborted: false }, holdingUrgent)
     expect(readQueue('worker').map(mail => mail.body)).toEqual(['fyi'])
-    // Quitting before Pi writes the rest keeps it queued for the next start
-    await hub.emit('session_shutdown', {}, holding)
+    // Re-checking with the same entry count keeps unconfirmed mail queued
+    await hub.emit('agent_settled', { aborted: false }, holdingUrgent)
     expect(readQueue('worker').map(mail => mail.body)).toEqual(['fyi'])
+
+    const holdingBoth = sessionContext({ id: 'worker', entries: [written(urgent), written(fyi)] })
+    await hub.emit('agent_settled', { aborted: false }, holdingBoth)
+    expect(readQueue('worker')).toEqual([])
+
+    // Quitting before Pi writes newly arrived mail keeps it queued for the next start
+    const later = (await sendMail(outgoing('later', false))).mail
+    await vi.waitFor(() => expect(hub.sent).toHaveLength(3))
+    await hub.emit('session_shutdown', {}, holdingBoth)
+    expect(readQueue('worker').map(mail => mail.body)).toEqual(['later'])
+
+    // Navigating the tree back to an earlier leaf must still detect entries appended before navigation
+    await hub.emit('session_start', {}, holdingUrgent)
+    await hub.emit('session_tree', { newLeafId: urgent.id, oldLeafId: later.id }, holdingUrgent)
+    const navigatedBack = sessionContext({
+      id: 'worker',
+      entries: [written(urgent), written(fyi), written(later)],
+      leafId: urgent.id,
+    })
+    await hub.emit('agent_settled', { aborted: false }, navigatedBack)
+    expect(readQueue('worker')).toEqual([])
+    await hub.emit('session_shutdown', {}, navigatedBack)
   })
 
   it('records queued mail at start and drops mail the session already holds', async () => {

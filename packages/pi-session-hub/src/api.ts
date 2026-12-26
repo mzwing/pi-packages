@@ -1,5 +1,5 @@
 export type { Mail, OutgoingMail } from './mail/mailbox.js'
-export { MAIL_EVENT, sendMail } from './mail/mailbox.js'
+export { mailEvent, sendMail } from './mail/mailbox.js'
 export { isAlive } from './sessions/registry.js'
 export type { SpawnOptions } from './sessions/spawn.js'
 export { logPath, spawnSession } from './sessions/spawn.js'

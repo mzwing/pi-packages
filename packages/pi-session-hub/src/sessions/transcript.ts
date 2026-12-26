@@ -12,61 +12,74 @@ export interface TranscriptOptions {
   tools: boolean
 }
 
-const TEXT_LIMIT = 2_000
-const ARGUMENTS_LIMIT = 200
+const maxTextLength = 2_000
+const maxArgumentsLength = 200
 
 function clip(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
-function textOf(content: string | (TextContent | ImageContent)[]): string {
-  return typeof content === 'string'
-    ? content
-    : content.flatMap(block => (block.type === 'text' ? [block.text] : ['[image]'])).join('\n')
+function textOf(content: string | (TextContent | ImageContent)[], limit: number): string {
+  if (typeof content === 'string') {
+    return clip(content, limit)
+  }
+  let text = ''
+  let hasPart = false
+  for (const block of content) {
+    if (hasPart) {
+      text += '\n'
+    }
+    hasPart = true
+    text += block.type === 'text' ? block.text : '[image]'
+    if (text.length > limit) {
+      return `${text.slice(0, limit)}…`
+    }
+  }
+
+  return text
 }
 
-function renderMessage(message: AgentMessage, tools: boolean): string[] {
+function renderMessage(message: AgentMessage, tools: boolean): string | undefined {
   switch (message.role) {
     case 'user':
-      return [`user: ${clip(textOf(message.content), TEXT_LIMIT)}`]
+      return `user: ${textOf(message.content, maxTextLength)}`
     case 'assistant': {
-      const parts = message.content.flatMap(block => {
+      const parts: string[] = []
+      for (const block of message.content) {
         if (block.type === 'text') {
-          return [clip(block.text, TEXT_LIMIT)]
+          parts.push(clip(block.text, maxTextLength))
+        } else if (block.type === 'toolCall') {
+          parts.push(`→ ${block.name}(${clip(JSON.stringify(block.arguments), maxArgumentsLength)})`)
         }
+      }
 
-        return block.type === 'toolCall'
-          ? [`→ ${block.name}(${clip(JSON.stringify(block.arguments), ARGUMENTS_LIMIT)})`]
-          : []
-      })
-
-      return parts.length === 0 ? [] : [`assistant: ${parts.join('\n')}`]
+      return parts.length === 0 ? undefined : `assistant: ${parts.join('\n')}`
     }
     case 'toolResult':
       return tools
-        ? [`${message.toolName} ${message.isError ? 'error' : 'result'}: ${clip(textOf(message.content), TEXT_LIMIT)}`]
-        : []
+        ? `${message.toolName} ${message.isError ? 'error' : 'result'}: ${textOf(message.content, maxTextLength)}`
+        : undefined
     case 'bashExecution':
-      return [`user ran: ${message.command}`]
+      return `user ran: ${message.command}`
     case 'system':
     case 'custom':
     case 'branchSummary':
     case 'compactionSummary':
     default:
-      return []
+      return undefined
   }
 }
 
-function renderEntry(entry: SessionEntry, tools: boolean): string[] {
+function renderEntry(entry: SessionEntry, tools: boolean): string | undefined {
   switch (entry.type) {
     case 'message':
       return renderMessage(entry.message, tools)
     case 'custom_message':
-      return [`[${entry.customType}] ${clip(textOf(entry.content), TEXT_LIMIT)}`]
+      return `[${entry.customType}] ${textOf(entry.content, maxTextLength)}`
     case 'compaction':
-      return [`[compaction summary] ${clip(entry.summary, TEXT_LIMIT)}`]
+      return `[compaction summary] ${clip(entry.summary, maxTextLength)}`
     case 'branch_summary':
-      return [`[branch summary] ${clip(entry.summary, TEXT_LIMIT)}`]
+      return `[branch summary] ${clip(entry.summary, maxTextLength)}`
     case 'thinking_level_change':
     case 'model_change':
     case 'usage':
@@ -75,18 +88,31 @@ function renderEntry(entry: SessionEntry, tools: boolean): string[] {
     case 'label':
     case 'session_info':
     default:
-      return []
+      return undefined
   }
 }
 
 /** The active branch as the session's model sees it, so a compacted past shows as its summary */
 export function readTranscript(file: string, options: TranscriptOptions): string {
+  if (options.last <= 0) {
+    return ''
+  }
   const entries = parseSessionEntries(readFileSync(file, 'utf8')).filter(
     (entry): entry is SessionEntry => entry.type !== 'session',
   )
+  const contextEntries = buildContextEntries(entries)
+  const rendered: string[] = []
+  // Walk backwards so tool call serialization and clipping skip entries beyond `last`
+  for (let index = contextEntries.length - 1; index >= 0 && rendered.length < options.last; index--) {
+    const entry = contextEntries[index]
+    if (entry === undefined) {
+      continue
+    }
+    const line = renderEntry(entry, options.tools)
+    if (line !== undefined) {
+      rendered.push(line)
+    }
+  }
 
-  return buildContextEntries(entries)
-    .flatMap(entry => renderEntry(entry, options.tools))
-    .slice(-options.last)
-    .join('\n\n')
+  return rendered.reverse().join('\n\n')
 }

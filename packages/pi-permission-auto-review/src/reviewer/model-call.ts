@@ -3,13 +3,13 @@ import type { Api, AssistantMessage, Message, Model, Usage } from '@earendil-wor
 import type { ModelRegistry } from '@earendil-works/pi-coding-agent'
 import { clampThinkingLevel, isRetryableAssistantError } from '@earendil-works/pi-ai'
 
-const FIRST_RETRY_DELAY_MS = 250
-const MAX_RETRY_DELAY_MS = 30_000
+const firstRetryDelayMs = 250
+const maxRetryDelayMs = 30_000
 /** Room left for reasoning and the verdict when a prompt is admitted; pi-ai keeps its own margin on top */
-export const OUTPUT_RESERVE_TOKENS = 16_384
+export const outputReserveTokens = 16_384
 // Upstream keys its reviewer as `guardian:{parent}` too: sharing the main session's key would let every review
 // replace the main conversation's Codex WebSocket continuation
-const SESSION_KEY_PREFIX = 'auto-review:'
+const sessionKeyPrefix = 'auto-review:'
 
 export type CallFailure =
   | 'input-budget-exceeded'
@@ -58,6 +58,9 @@ function abortError(): Error {
 
 /** Resolves early on abort; the caller checks the signal */
 async function sleep(milliseconds: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return
+  }
   const { promise, resolve } = Promise.withResolvers<void>()
   const onAbort = (): void => resolve()
   const timer = setTimeout(resolve, milliseconds)
@@ -111,7 +114,7 @@ export function createModelCall(options: ModelCallOptions): ModelCall {
     if (signal.aborted) {
       return aborted()
     }
-    if (request.tokens + OUTPUT_RESERVE_TOKENS > model.contextWindow) {
+    if (request.tokens + outputReserveTokens > model.contextWindow) {
       return { ok: false, failure: 'input-budget-exceeded' }
     }
     // Clamped as in Pi's own turns: `off` on a model that cannot stop thinking means its least effort, not its default
@@ -132,7 +135,7 @@ export function createModelCall(options: ModelCallOptions): ModelCall {
             signal: attemptSignal,
             timeoutMs: Math.max(1, Math.min(attemptTimeoutMs, deadline - Date.now())),
             // Gateways such as opencode-go also reject requests without a session id
-            sessionId: `${SESSION_KEY_PREFIX}${options.sessionId}`,
+            sessionId: `${sessionKeyPrefix}${options.sessionId}`,
             ...(reasoning === 'off' ? {} : { reasoning }),
             ...(request.maxTokens === undefined ? {} : { maxTokens: request.maxTokens }),
           },
@@ -160,7 +163,7 @@ export function createModelCall(options: ModelCallOptions): ModelCall {
       } finally {
         clearTimeout(attemptTimeout)
       }
-      await sleep(Math.min(FIRST_RETRY_DELAY_MS * 4 ** attempt, MAX_RETRY_DELAY_MS), signal)
+      await sleep(Math.min(firstRetryDelayMs * 4 ** attempt, maxRetryDelayMs), signal)
       if (signal.aborted) {
         return aborted()
       }

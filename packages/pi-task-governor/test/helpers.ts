@@ -16,9 +16,9 @@ export interface Workspace {
 }
 
 // Above every platform's pid range, so it can never be a live process
-export const DEAD_PID: number = 2 ** 31 - 1
+export const deadPid: number = 2 ** 31 - 1
 
-export const PARSER_SPEC: SpecInput = {
+export const parserSpec: SpecInput = {
   title: 'Fix the parser',
   problem: 'CRLF input breaks parsing',
   scope: 'Normalise line endings in the tokenizer',
@@ -28,7 +28,7 @@ export const PARSER_SPEC: SpecInput = {
 }
 
 /** What the scripted model in `fixtures/faux-model.ts` carries out */
-export const ADD_FILE_SPEC: SpecInput = {
+export const addFileSpec: SpecInput = {
   title: 'Add a.txt',
   problem: 'a.txt is missing',
   scope: 'Create a.txt',
@@ -73,7 +73,7 @@ export function writeJson(path: string, value: unknown): void {
  */
 export async function signedOff(workspace: Workspace, file: string, contents: string): Promise<string> {
   const store = storeDirectory(workspace.repo)
-  const id = updateState(store, state => declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1).id)
+  const id = updateState(store, state => declareRoot(state, parserSpec, 'main', [], 'boss', 1).id)
   const task = { name: `task-${id}`, path: join(`${workspace.repo}.tasks`, id) }
   const base = await bookmarkCommit(workspace.repo, 'main')
   await addWorkspace(workspace.repo, task, base)
@@ -82,7 +82,7 @@ export async function signedOff(workspace: Workspace, file: string, contents: st
   const head = await headOf(workspace.repo, task)
   saveEnvironment(store, id, { changes: {} })
   updateState(store, state => {
-    claimRoot(state, id, { sessionId: `executor-${id}`, pid: DEAD_PID, workspace: task, sessions: 0 }, 2)
+    claimRoot(state, id, { sessionId: `executor-${id}`, pid: deadPid, workspace: task, sessions: 0 }, 2)
     state.tasks[id]!.base.commit = base
     beginReview(state, id, `executor-${id}`, head, 3)
     recordVerdict(state, id, {

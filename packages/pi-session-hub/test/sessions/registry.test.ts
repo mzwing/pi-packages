@@ -12,7 +12,7 @@ import {
 import { useAgentDir } from '../helpers.js'
 
 // Above every platform's pid range, so it can never be a live process
-const DEAD_PID = 2 ** 31 - 1
+const deadPid = 2 ** 31 - 1
 
 function record(id: string, pid = process.pid) {
   return { id, file: `/sessions/${id}.jsonl`, cwd: '/project', name: undefined, pid }
@@ -31,7 +31,7 @@ describe('session registry', () => {
 
   it('lists live sessions and removes the records of dead ones', () => {
     registerSession(record('alpha'))
-    registerSession(record('ghost', DEAD_PID))
+    registerSession(record('ghost', deadPid))
 
     expect(listLiveSessions().map(session => session.id)).toEqual(['alpha'])
     expect(existsSync(join(agent.root, 'pi-session-hub', 'registry', 'ghost.json'))).toBe(false)

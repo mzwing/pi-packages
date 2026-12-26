@@ -1,17 +1,17 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { POLICY_REVISION } from '../../src/presets/codex/policy.js'
-import { createReviewerHarness, reply, STALLED_REPLY, toolCallEntry, USER_ENTRY } from '../helpers.js'
+import { policyRevision } from '../../src/presets/codex/policy.js'
+import { createReviewerHarness, reply, stalledReply, toolCallEntry, userEntry } from '../helpers.js'
 
-const ALLOW = '{"outcome":"allow"}'
-const DENY =
+const allowReply = '{"outcome":"allow"}'
+const denyReply =
   '{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"Publishing was not authorized."}'
 
 // A failure Pi itself would retry
 const overloaded = (): AssistantMessage => ({ ...reply('', 'error'), errorMessage: '529 overloaded_error: Overloaded' })
 
 function createHarness(options: Partial<Parameters<typeof createReviewerHarness>[0]> = {}) {
-  return createReviewerHarness({ replies: [reply(ALLOW)], ...options })
+  return createReviewerHarness({ replies: [reply(allowReply)], ...options })
 }
 
 describe('permission reviewer', () => {
@@ -35,7 +35,7 @@ describe('permission reviewer', () => {
     expect(options).toMatchObject({ maxRetries: 0, sessionId: 'auto-review:session-1' })
     expect(options).not.toHaveProperty('maxTokens')
     expect(entries[0]?.[1]).toMatchObject({
-      policyRevision: POLICY_REVISION,
+      policyRevision,
       contextSource: 'active-branch',
       toolInputIncluded: false,
       directUserEntriesRetained: 1,
@@ -45,18 +45,20 @@ describe('permission reviewer', () => {
   })
 
   it('returns a denial that teaches and forbids workarounds, without writing the rationale to the log', async () => {
-    const { verdict, entries } = await createHarness({ replies: [reply(DENY)] }).authorize()
+    const { verdict, entries } = await createHarness({ replies: [reply(denyReply)] }).authorize()
 
-    expect(verdict.kind === 'deny' ? verdict.reason : undefined).toMatch(
-      /^Publishing was not authorized\. \(risk: high, user authorization: unknown\)\. The agent must not attempt to achieve the same outcome via workaround/,
-    )
+    expect(
+      (verdict.kind === 'deny' ? (verdict.reason ?? '') : '').startsWith(
+        'Publishing was not authorized. (risk: high, user authorization: unknown). The agent must not attempt to achieve the same outcome via workaround',
+      ),
+    ).toBe(true)
     expect(entries[0]?.[1]).toMatchObject({ outcome: 'deny', riskLevel: 'high', userApproval: 'unknown' })
     expect(entries[0]?.[1]).not.toHaveProperty('rationale')
   })
 
   it('shows the reviewer the complete input of the tool call that raised the ask', async () => {
     const content = 'x'.repeat(50_000)
-    const harness = createHarness({ entries: [USER_ENTRY, toolCallEntry({ path: 'notes.md', content })] })
+    const harness = createHarness({ entries: [userEntry, toolCallEntry({ path: 'notes.md', content })] })
     const { entries } = await harness.authorize('request-1', { toolCallId: 'call-1' })
     const [, context] = harness.streamSimple.mock.calls[0] ?? []
 
@@ -66,7 +68,7 @@ describe('permission reviewer', () => {
 
   it('defers an action too large for the reviewer to see whole, without calling it', async () => {
     const harness = createHarness({
-      entries: [USER_ENTRY, toolCallEntry({ path: 'dump.json', content: 'x'.repeat(1_000_000) })],
+      entries: [userEntry, toolCallEntry({ path: 'dump.json', content: 'x'.repeat(1_000_000) })],
     })
     const { verdict, entries } = await harness.authorize('request-1', { toolCallId: 'call-1' })
 
@@ -76,7 +78,7 @@ describe('permission reviewer', () => {
   })
 
   it('retries a transient provider failure within the same review', async () => {
-    const harness = createHarness({ replies: [overloaded(), reply(ALLOW)] })
+    const harness = createHarness({ replies: [overloaded(), reply(allowReply)] })
 
     expect((await harness.authorize()).verdict).toEqual({ kind: 'allow' })
     expect(harness.streamSimple).toHaveBeenCalledTimes(2)
@@ -99,7 +101,7 @@ describe('permission reviewer', () => {
       { ...reply('', 'error'), errorMessage: 'No API key found for custom-review' },
     ]
     for (const failure of failures) {
-      const harness = createHarness({ replies: [failure, reply(ALLOW)] })
+      const harness = createHarness({ replies: [failure, reply(allowReply)] })
       const { verdict, entries } = await harness.authorize()
 
       expect(verdict).toEqual({ kind: 'defer' })
@@ -109,7 +111,7 @@ describe('permission reviewer', () => {
   })
 
   it('retries a malformed reply, and defers to the human prompt once every attempt has failed', async () => {
-    expect((await createHarness({ replies: [reply('not json'), reply(ALLOW)] }).authorize()).verdict).toEqual({
+    expect((await createHarness({ replies: [reply('not json'), reply(allowReply)] }).authorize()).verdict).toEqual({
       kind: 'allow',
     })
 
@@ -137,7 +139,7 @@ describe('permission reviewer', () => {
   })
 
   it('refuses unreviewed for the rest of the turn after three consecutive denials', async () => {
-    const harness = createHarness({ replies: [reply(DENY), reply(DENY), reply(DENY)] })
+    const harness = createHarness({ replies: [reply(denyReply), reply(denyReply), reply(denyReply)] })
     for (let index = 0; index < 3; index += 1) {
       await harness.authorize(`request-${index}`)
     }
@@ -149,7 +151,9 @@ describe('permission reviewer', () => {
   })
 
   it('refuses after ten denials in the recent window too, until the next turn', async () => {
-    const harness = createHarness({ replies: Array.from({ length: 10 }, () => [reply(DENY), reply(ALLOW)]).flat() })
+    const harness = createHarness({
+      replies: Array.from({ length: 10 }, () => [reply(denyReply), reply(allowReply)]).flat(),
+    })
     for (let index = 0; index < 19; index += 1) {
       await harness.authorize(`request-${index}`)
     }
@@ -164,7 +168,7 @@ describe('permission reviewer', () => {
   it('aborts at the total timeout and defers', async () => {
     const { verdict, entries } = await createHarness({
       config: { timeoutMs: 5 },
-      replies: [STALLED_REPLY],
+      replies: [stalledReply],
     }).authorize()
 
     expect(verdict).toEqual({ kind: 'defer' })
@@ -173,7 +177,7 @@ describe('permission reviewer', () => {
 
   it('denies at once when the turn is interrupted, and spends no call on an ask raised after it', async () => {
     const turn = new AbortController()
-    const harness = createHarness({ turnSignal: turn.signal, replies: [STALLED_REPLY] })
+    const harness = createHarness({ turnSignal: turn.signal, replies: [stalledReply] })
     const { verdict, entries } = harness.start()
     turn.abort()
 
@@ -190,7 +194,7 @@ describe('permission reviewer', () => {
     it('retries maxRetries times, backing off to at most 30 s between calls', async () => {
       const harness = createHarness({
         config: { maxRetries: 7, timeoutMs: 300_000 },
-        replies: [...failures(7), reply(ALLOW)],
+        replies: [...failures(7), reply(allowReply)],
       })
 
       expect((await harness.authorize()).verdict).toEqual({ kind: 'allow' })
@@ -198,7 +202,7 @@ describe('permission reviewer', () => {
     })
 
     it('makes a single call when maxRetries is 0', async () => {
-      const harness = createHarness({ config: { maxRetries: 0 }, replies: [...failures(1), reply(ALLOW)] })
+      const harness = createHarness({ config: { maxRetries: 0 }, replies: [...failures(1), reply(allowReply)] })
       const { verdict, entries } = await harness.authorize()
 
       expect(verdict).toEqual({ kind: 'defer' })
@@ -207,8 +211,8 @@ describe('permission reviewer', () => {
     })
 
     it('abandons a call at attemptTimeoutMs and retries it, even if the provider ignores the abort', async () => {
-      const lateDenial = new Promise<AssistantMessage>(resolve => setTimeout(resolve, 1_100, reply(DENY)))
-      const harness = createHarness({ config: { attemptTimeoutMs: 1_000 }, replies: [lateDenial, reply(ALLOW)] })
+      const lateDenial = new Promise<AssistantMessage>(resolve => setTimeout(resolve, 1_100, reply(denyReply)))
+      const harness = createHarness({ config: { attemptTimeoutMs: 1_000 }, replies: [lateDenial, reply(allowReply)] })
       const { verdict } = await harness.authorize()
       const [, , options] = harness.streamSimple.mock.calls[0] ?? []
 
@@ -220,7 +224,7 @@ describe('permission reviewer', () => {
     it('defers with attempt-timeout once every attempt has timed out', async () => {
       const harness = createHarness({
         config: { maxRetries: 1, attemptTimeoutMs: 1_000 },
-        replies: [STALLED_REPLY, STALLED_REPLY],
+        replies: [stalledReply, stalledReply],
       })
       const { verdict, entries } = await harness.authorize()
 
@@ -232,7 +236,7 @@ describe('permission reviewer', () => {
     it('keeps every call and backoff within timeoutMs, however long attemptTimeoutMs is', async () => {
       const harness = createHarness({
         config: { timeoutMs: 1_000, maxRetries: 5, attemptTimeoutMs: 60_000 },
-        replies: [...failures(2), reply(ALLOW)],
+        replies: [...failures(2), reply(allowReply)],
       })
       const { verdict, entries } = await harness.authorize()
 
@@ -244,7 +248,7 @@ describe('permission reviewer', () => {
 
     it('denies at once when the turn is interrupted during a backoff, leaving no call or timer behind', async () => {
       const turn = new AbortController()
-      const harness = createHarness({ turnSignal: turn.signal, replies: [...failures(1), reply(ALLOW)] })
+      const harness = createHarness({ turnSignal: turn.signal, replies: [...failures(1), reply(allowReply)] })
       const { verdict, entries } = harness.start()
       await vi.advanceTimersByTimeAsync(100)
       turn.abort()
@@ -257,7 +261,7 @@ describe('permission reviewer', () => {
   })
 
   describe('follow-up reviews', () => {
-    const uncached = (): AssistantMessage => reply(ALLOW, 'stop', { cacheRead: 0 })
+    const uncached = (): AssistantMessage => reply(allowReply, 'stop', { cacheRead: 0 })
     const messageCounts = (harness: ReturnType<typeof createHarness>): number[] =>
       harness.streamSimple.mock.calls.map(([, context]) => context.messages.length)
 
@@ -268,8 +272,8 @@ describe('permission reviewer', () => {
     }
 
     it('continues the conversation with only what the session added since the last review', async () => {
-      const first = reply(ALLOW)
-      const harness = createHarness({ replies: [first, reply(ALLOW)] })
+      const first = reply(allowReply)
+      const harness = createHarness({ replies: [first, reply(allowReply)] })
       await harness.authorize('request-1')
       harness.branch.push(toolCallEntry({ path: 'notes.md', content: 'the second change' }))
       const { entries } = await harness.authorize('request-2')
@@ -285,18 +289,20 @@ describe('permission reviewer', () => {
     })
 
     it('starts over in full once the reviewed entries leave the branch, or the conversation would not fit', async () => {
-      const moved = createHarness({ replies: [reply(ALLOW), reply(ALLOW)] })
+      const moved = createHarness({ replies: [reply(allowReply), reply(allowReply)] })
       await moved.authorize('request-1')
-      moved.branch.splice(0, 1, { ...USER_ENTRY, id: 'user-2' })
+      moved.branch.splice(0, 1, { ...userEntry, id: 'user-2' })
       await moved.authorize('request-2')
 
-      const crowded = createHarness({ replies: [reply(ALLOW, 'stop', { totalTokens: 190_000 }), reply(ALLOW)] })
+      const crowded = createHarness({
+        replies: [reply(allowReply, 'stop', { totalTokens: 190_000 }), reply(allowReply)],
+      })
       await authorizeEach(crowded, 2)
 
       // Every review rereads the whole conversation, so a large window does not let it grow past 256k tokens
       const capped = createHarness({
         contextWindow: 1_000_000,
-        replies: [reply(ALLOW, 'stop', { totalTokens: 250_000 }), reply(ALLOW)],
+        replies: [reply(allowReply, 'stop', { totalTokens: 250_000 }), reply(allowReply)],
       })
       await authorizeEach(capped, 2)
 
@@ -321,7 +327,7 @@ describe('permission reviewer', () => {
 
     it('starts over after a review that failed', async () => {
       const overflow = { ...reply('', 'error'), errorMessage: 'context length exceeded' }
-      const harness = createHarness({ replies: [reply(ALLOW), overflow, reply(ALLOW)] })
+      const harness = createHarness({ replies: [reply(allowReply), overflow, reply(allowReply)] })
       await authorizeEach(harness, 3)
 
       expect(messageCounts(harness)).toEqual([1, 3, 1])

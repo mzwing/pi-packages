@@ -1,11 +1,11 @@
-import type { SnapshotModel } from '../src/types.js'
+import type { SnapshotModel } from '../src/metadata/merge.js'
 import type { ExtensionAPI, ModelRegistry } from '@earendil-works/pi-coding-agent'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import modelInfo from '../src/index.js'
 import { json, makeSnapshot, stubFetch, useWorkspace, writeFile } from './helpers.js'
 
-const PI_DEV_PAYLOAD = {
+const piDevPayload = {
   openai: {
     'gpt-5.5': {
       id: 'gpt-5.5',
@@ -30,7 +30,7 @@ const PI_DEV_PAYLOAD = {
   },
 }
 
-const IMAGE_MODEL = {
+const imageModel = {
   id: 'gpt-5.5-mini',
   name: 'GPT-5.5 mini Image',
   type: 'image',
@@ -109,13 +109,14 @@ describe('model info extension', () => {
     if (options.modelsJson !== undefined) {
       writeFile(join(workspace.agentDir, 'models.json'), options.modelsJson)
     }
-    const fetch = stubFetch(options.fetch ?? (url => json(url.includes('pi.dev') ? PI_DEV_PAYLOAD : {})))
+    const fetch = stubFetch(options.fetch ?? (url => json(url.includes('pi.dev') ? piDevPayload : {})))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     const handlers = new Map<string, Handler[]>()
     const registrations: { id: string; config: Record<string, unknown> }[] = []
     const natives: NativeProvider[] = []
     const unregistered: string[] = []
+    let commandHandler: ((args: string, ctx: unknown) => Promise<void>) | undefined
     const pi = {
       on(event: string, handler: Handler) {
         handlers.set(event, [...(handlers.get(event) ?? []), handler])
@@ -130,7 +131,9 @@ describe('model info extension', () => {
       unregisterProvider(id: string) {
         unregistered.push(id)
       },
-      registerCommand() {},
+      registerCommand(_name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) {
+        commandHandler = command.handler
+      },
     }
     modelInfo(pi as unknown as ExtensionAPI)
 
@@ -145,6 +148,12 @@ describe('model info extension', () => {
         handler({}, context)
       }
     }
+    const summary = async (args = ''): Promise<string> => {
+      let message = ''
+      await commandHandler?.(args, { ...context, ui: { notify: (text: string) => (message = text) } })
+
+      return message
+    }
 
     return {
       emit,
@@ -152,6 +161,7 @@ describe('model info extension', () => {
       natives,
       pi,
       registrations,
+      summary,
       unregistered,
       start: () => emit('session_start'),
       warnings: () => warn.mock.calls.map(([message]) => String(message)).join('\n'),
@@ -185,7 +195,8 @@ describe('model info extension', () => {
       await settle()
 
       expect(harness.registrations).toHaveLength(0)
-      expect(harness.warnings()).toContain('invalid JSON')
+      expect(await harness.summary()).toContain('config issues:')
+      expect(await harness.summary()).toContain('invalid JSON')
     })
 
     // registerProvider drops a native registration, so completing the provider would delete it
@@ -195,7 +206,7 @@ describe('model info extension', () => {
       await settle()
 
       expect(harness.registrations).toHaveLength(0)
-      expect(harness.warnings()).toContain('native provider')
+      expect(await harness.summary()).toContain('relay: skipped')
     })
   })
 
@@ -210,7 +221,30 @@ describe('model info extension', () => {
 
       expect(harness.registrations).toHaveLength(0)
       expect(harness.natives[0]?.getModels()[0]?.contextWindow).toBe(400_000)
-      expect(harness.warnings()).not.toContain('freezes')
+      expect(await harness.summary()).toContain('list re-read live')
+      expect(harness.warnings()).toBe('')
+    })
+
+    it('keeps wrapping lazily when models.json defines only non-chat entries for the provider', async () => {
+      const harness = setup({
+        registry: dynamic(),
+        modelsJson: {
+          providers: {
+            relay: {
+              models: [
+                { id: 'gpt-5.5', type: 'image', api: 'openrouter-images' },
+                { id: 'cls', type: 'classifier', api: 'typesafe-system-one' },
+              ],
+            },
+          },
+        },
+      })
+      harness.start()
+      await settle()
+
+      expect(harness.registrations).toHaveLength(0)
+      expect(harness.natives[0]?.getModels()[0]?.contextWindow).toBe(400_000)
+      expect(harness.warnings()).toBe('')
     })
 
     // No event, no re-registration, no next turn: the list is read late
@@ -251,6 +285,8 @@ describe('model info extension', () => {
 
       expect(harness.natives).toHaveLength(0)
       expect(harness.registrations).toHaveLength(1)
+      expect(await harness.summary()).toContain('list fixed for this session')
+      // The freeze warning is documented behavior controlled by `allowDynamic`
       expect(harness.warnings()).toContain('freezes')
     })
   })
@@ -291,12 +327,12 @@ describe('model info extension', () => {
     })
 
     it('keeps a non-chat entry exactly as the sibling wrote it, even under a chat model id', async () => {
-      const registered = siblingConfig(async () => [{ ...definition }, IMAGE_MODEL])
+      const registered = siblingConfig(async () => [{ ...definition }, imageModel])
       const harness = setup({ registry: createRegistry({ registeredConfig: registered }) })
       harness.start()
       await settle()
 
-      expect((await (harness.registrations[0]?.config['refreshModels'] as Refresh)({}))[1]).toBe(IMAGE_MODEL)
+      expect((await (harness.registrations[0]?.config['refreshModels'] as Refresh)({}))[1]).toBe(imageModel)
     })
 
     // Pi merges our keys into the sibling's entry, so the next session reads back our own hook
@@ -341,13 +377,13 @@ describe('model info extension', () => {
     it('carries image and classifier models through, and leaves virtual ones to Pi', async () => {
       const virtual = makeSnapshot({ id: 'auto', api: 'pi-virtual', baseUrl: '' })
       const harness = setup({
-        registry: createRegistry({ models: [makeSnapshot({ id: 'gpt-5.5' }), virtual], others: [IMAGE_MODEL] }),
+        registry: createRegistry({ models: [makeSnapshot({ id: 'gpt-5.5' }), virtual], others: [imageModel] }),
       })
       harness.start()
       await settle()
 
       expect(harness.registered().map(model => model.id)).toEqual(['gpt-5.5', 'gpt-5.5-mini'])
-      expect(harness.registered()).toContain(IMAGE_MODEL)
+      expect(harness.registered()).toContain(imageModel)
     })
 
     // Pi falls back to `models[0]` and throws when it cannot resolve api or baseUrl, deleting the provider
@@ -387,7 +423,7 @@ describe('model info extension', () => {
     })
 
     it('re-registers only once another extension has changed the list', async () => {
-      const registry = createRegistry({ models: [makeSnapshot({ id: 'gpt-5.5' })] })
+      const registry = createRegistry({ models: [makeSnapshot({ id: 'gpt-5.5' }), makeSnapshot({ id: 'gpt-5.5' })] })
       const harness = setup({ registry })
       harness.start()
       await settle()
@@ -396,7 +432,7 @@ describe('model info extension', () => {
 
       registry.models = [...registry.models, makeSnapshot({ id: 'late-arrival' })]
       harness.emit('before_agent_start')
-      expect(harness.registered(1).map(model => model.id)).toEqual(['gpt-5.5', 'late-arrival'])
+      expect(harness.registered(1).map(model => model.id)).toEqual(['gpt-5.5', 'gpt-5.5', 'late-arrival'])
     })
 
     it('releases its registration once the provider is no longer opted in', async () => {
@@ -422,7 +458,7 @@ describe('model info extension', () => {
       harness.start()
       await settle()
 
-      expect(harness.warnings()).toContain("failed to complete provider 'relay': nope")
+      expect(await harness.summary()).toContain('relay: failed — nope')
     })
 
     it('registers nothing rather than a partial completion when no catalog is available', async () => {
@@ -449,7 +485,7 @@ describe('model info extension', () => {
       const harness = setup({
         fetch: async url =>
           new Promise(resolve => {
-            release = () => resolve(json(url.includes('pi.dev') ? PI_DEV_PAYLOAD : {}))
+            release = () => resolve(json(url.includes('pi.dev') ? piDevPayload : {}))
           }),
       })
       harness.start()

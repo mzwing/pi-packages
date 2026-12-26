@@ -1,14 +1,7 @@
-import type {
-  AffixRule,
-  CatalogIndex,
-  CatalogEntry,
-  MetadataOverride,
-  NormalizedSource,
-  ResolvedConfig,
-  ResolvedProvider,
-  SnapshotModel,
-  SourceId,
-} from '../src/types.js'
+import type { CatalogIndex } from '../src/catalog/catalog-index.js'
+import type { CatalogEntry, NormalizedSource, SourceId } from '../src/catalog/sources.js'
+import type { AffixRule, ResolvedConfig, ResolvedProvider } from '../src/config.js'
+import type { MetadataOverride, SnapshotModel } from '../src/metadata/merge.js'
 import type { Api } from '@earendil-works/pi-ai'
 import type { Mock } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'

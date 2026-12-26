@@ -23,7 +23,7 @@ export interface Verdict {
   direction: Direction | undefined
 }
 
-const LEVEL_RANK: Record<FindingLevel, number> = { ok: 0, info: 0, warn: 1, critical: 2 }
+const findingLevelRank: Record<FindingLevel, number> = { ok: 0, info: 0, warn: 1, critical: 2 }
 
 function substitution(difference: number, note?: string): Finding {
   // An upgrade still is not what you selected, but being handed something cheaper is the failure worth stopping for
@@ -92,35 +92,41 @@ function judgeEffort({ selectedEffort, expectedEffort, sentEffort }: TurnObserva
   return { level: 'warn', code: 'EFFORT_SUBSTITUTED', note: `${expectedEffort}→${sentEffort}` }
 }
 
-function judgeSafetyBuffering({
-  fasterFallbackModel,
-  servedModel,
-  requestedModel,
-}: TurnObservation): Finding | undefined {
-  if (fasterFallbackModel === undefined) {
+function judgeSafetyBuffering(
+  turn: TurnObservation,
+  requestedKey: string,
+  servedKey: string | undefined,
+): Finding | undefined {
+  if (turn.fasterFallbackModel === undefined) {
     return undefined
   }
-  const served = servedModel?.trim().toLowerCase()
   // A fallback naming your own model substitutes nothing, so it only counts as fired when it displaced that model
-  if (served === fasterFallbackModel.trim().toLowerCase() && served !== requestedModel.trim().toLowerCase()) {
+  if (servedKey === turn.fasterFallbackModel.trim().toLowerCase() && servedKey !== requestedKey) {
     return { level: 'critical', code: 'SAFETY_BUFFERING_APPLIED', note: 'safety buffering' }
   }
 
   // `x-codex-safety-buffering-enabled: false` does not disable the fallback upstream, so only the faster model counts
-  return { level: 'warn', code: 'SAFETY_BUFFERING_ARMED', note: `fallback armed: ${fasterFallbackModel}` }
+  return { level: 'warn', code: 'SAFETY_BUFFERING_ARMED', note: `fallback armed: ${turn.fasterFallbackModel}` }
 }
 
 export function judgeTurn(turn: TurnObservation, identify: IdentifyModel): Verdict {
   const requested = identify(turn.requestedModel)
   const served = turn.servedModel === undefined ? undefined : identify(turn.servedModel)
   const model = judgeModel(requested, served)
-  const findings = [model, judgeSafetyBuffering(turn)]
+  const findings: Finding[] = [model]
+  const safetyBuffering = judgeSafetyBuffering(turn, requested.key, served?.key)
+  if (safetyBuffering !== undefined) {
+    findings.push(safetyBuffering)
+  }
 
   // Anthropic message ids start with `msg_01`; a relay that swaps the upstream rarely rewrites the id
   if (requested.vendor === 'openai' && turn.responseId?.trim().startsWith('msg_01')) {
     findings.push({ level: 'critical', code: 'BACKEND_FAMILY_MISMATCH', note: 'Anthropic-shaped response id' })
   }
-  findings.push(judgeEffort(turn))
+  const effort = judgeEffort(turn)
+  if (effort !== undefined) {
+    findings.push(effort)
+  }
   if (!requested.known) {
     findings.push({ level: 'info', code: 'REQUESTED_MODEL_UNRECORDED' })
   }
@@ -128,13 +134,11 @@ export function judgeTurn(turn: TurnObservation, identify: IdentifyModel): Verdi
     findings.push({ level: 'info', code: 'MODEL_UNRECORDED' })
   }
 
-  const present = findings.filter(finding => finding !== undefined)
-
   return {
     turn,
-    findings: present,
-    level: present.reduce<FindingLevel>(
-      (worst, finding) => (LEVEL_RANK[finding.level] > LEVEL_RANK[worst] ? finding.level : worst),
+    findings,
+    level: findings.reduce<FindingLevel>(
+      (worst, finding) => (findingLevelRank[finding.level] > findingLevelRank[worst] ? finding.level : worst),
       'ok',
     ),
     outcome: model.code === 'UNVERIFIED' ? 'unverified' : model.code === 'MODEL_MATCH' ? 'match' : 'substituted',

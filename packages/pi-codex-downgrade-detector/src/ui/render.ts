@@ -5,21 +5,21 @@ import type { Theme, ThemeColor } from '@earendil-works/pi-coding-agent'
 
 type StatusTheme = Pick<Theme, 'fg'>
 
-const LABEL = 'codex'
-const LEVEL_COLORS: Record<FindingLevel, ThemeColor> = {
+const statusLabel = 'codex'
+const findingLevelColors: Record<FindingLevel, ThemeColor> = {
   ok: 'success',
   info: 'dim',
   warn: 'warning',
   critical: 'error',
 }
-const DIRECTION_GLYPHS: Record<Direction, string> = { lower: '↓', higher: '↑', lateral: '⚠' }
+const directionGlyphs: Record<Direction, string> = { lower: '↓', higher: '↑', lateral: '⚠' }
 
 function glyphFor(verdict: Verdict): string {
   if (verdict.outcome === 'unverified') {
     return '?'
   }
   if (verdict.outcome === 'substituted') {
-    return verdict.direction === undefined ? '⚠' : DIRECTION_GLYPHS[verdict.direction]
+    return verdict.direction === undefined ? '⚠' : directionGlyphs[verdict.direction]
   }
 
   // The slug matched, but an armed fallback or a remapped effort still has something to say
@@ -39,7 +39,14 @@ function modelText(verdict: Verdict): string {
 }
 
 function bodyText(verdict: Verdict, findings: readonly Finding[]): string {
-  return [modelText(verdict), ...findings.flatMap(finding => finding.note ?? [])].join(' · ')
+  const parts = [modelText(verdict)]
+  for (const finding of findings) {
+    if (finding.note !== undefined) {
+      parts.push(finding.note)
+    }
+  }
+
+  return parts.join(' · ')
 }
 
 function describeSource(turn: TurnObservation): string {
@@ -55,11 +62,11 @@ function describeSource(turn: TurnObservation): string {
 
 /** Every extension's status shares one hard-truncated footer line, so this stays one glyph wide */
 export function renderStatus(verdict: Verdict, theme: StatusTheme): string {
-  return `${theme.fg(LEVEL_COLORS[verdict.level], glyphFor(verdict))} ${theme.fg('dim', LABEL)}`
+  return `${theme.fg(findingLevelColors[verdict.level], glyphFor(verdict))} ${theme.fg('dim', statusLabel)}`
 }
 
 export function renderWaitingStatus(theme: StatusTheme): string {
-  return `${theme.fg('dim', '·')} ${theme.fg('dim', LABEL)}`
+  return `${theme.fg('dim', '·')} ${theme.fg('dim', statusLabel)}`
 }
 
 export function renderDetail(verdict: Verdict, theme: StatusTheme): string[] | undefined {
@@ -67,12 +74,12 @@ export function renderDetail(verdict: Verdict, theme: StatusTheme): string[] | u
   if (verdict.outcome === 'unverified' || notable.length === 0) {
     return undefined
   }
-  const color = LEVEL_COLORS[verdict.level]
+  const color = findingLevelColors[verdict.level]
 
   return [
     [
       theme.fg(color, glyphFor(verdict)),
-      theme.fg('dim', LABEL),
+      theme.fg('dim', statusLabel),
       theme.fg(color, bodyText(verdict, notable)),
       theme.fg('dim', `(${describeSource(verdict.turn)})`),
     ].join(' '),
@@ -80,7 +87,7 @@ export function renderDetail(verdict: Verdict, theme: StatusTheme): string[] | u
 }
 
 export function renderAlert(verdict: Verdict): string {
-  return `${LABEL}-downgrade: ${bodyText(verdict, verdict.findings)}`
+  return `${statusLabel}-downgrade: ${bodyText(verdict, verdict.findings)}`
 }
 
 export function renderReport(verdicts: readonly Verdict[]): string {

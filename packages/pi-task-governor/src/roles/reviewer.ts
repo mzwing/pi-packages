@@ -12,7 +12,7 @@ import { recordVerdict, requireTask } from '../tasks/task.js'
 import { nonBlank, textResult } from '../tooling.js'
 import { runCheck } from '../workspace/checks.js'
 import { diff } from '../workspace/vcs.js'
-import { REVIEWER_NUDGE } from './prompts.js'
+import { reviewerNudge } from './prompts.js'
 
 function review(host: Host): { runtime: Runtime; binding: ChildBinding } {
   const runtime = requireRole(host.runtime(), 'reviewer')
@@ -129,7 +129,7 @@ export function registerReviewerTools(pi: ExtensionAPI, host: Host): void {
 
     return {
       entries: [
-        { type: 'custom_message', customType: 'pi-task-governor:nudge', content: REVIEWER_NUDGE, display: true },
+        { type: 'custom_message', customType: 'pi-task-governor:nudge', content: reviewerNudge, display: true },
       ],
       continue: true,
     }

@@ -1,13 +1,30 @@
 import type { EnvProvider } from '../config.js'
-import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { promisify } from 'node:util'
+import { runProcess } from './process.js'
 
-const execFileAsync = promisify(execFile)
-const OUTPUT_LIMIT = 64 * 1024 * 1024
-const OUTPUT_TAIL = 4_000
+const outputLimitBytes = 64 * 1024 * 1024
+const outputTailLength = 4_000
+const envTimeoutMs = 5 * 60_000
+const setupTimeoutMs = 30 * 60_000
+const releaseTimeoutMs = 60_000
+
+async function runChecked(
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number },
+): Promise<{ stdout: string; stderr: string }> {
+  const result = await runProcess(command, args, { ...options, maxBufferBytes: outputLimitBytes })
+  if (result.timedOut) {
+    throw Object.assign(new Error(`${command} timed out after ${options.timeoutMs} ms`), result)
+  }
+  if (result.exitCode !== 0) {
+    throw Object.assign(new Error(`${command} exited ${result.exitCode ?? 'unknown'}`), result)
+  }
+
+  return { stdout: result.stdout, stderr: result.stderr }
+}
 
 /** How a task's environment differs from the one its sessions inherit; `null` unsets a variable */
 export type EnvironmentChanges = Record<string, string | null>
@@ -66,16 +83,16 @@ async function captureChanges(workspace: string, provider: EnvProvider): Promise
   switch (chooseProvider(workspace, provider)) {
     case 'direnv': {
       // The workspace's .envrc is the one committed to the task's base, so allowing it trusts nothing new
-      await execFileAsync('direnv', ['allow', workspace])
-      const { stdout } = await execFileAsync('direnv', ['export', 'json'], { cwd: workspace, maxBuffer: OUTPUT_LIMIT })
+      await runChecked('direnv', ['allow', workspace], { timeoutMs: envTimeoutMs })
+      const { stdout } = await runChecked('direnv', ['export', 'json'], { cwd: workspace, timeoutMs: envTimeoutMs })
 
       return stdout.trim() === '' ? {} : (JSON.parse(stdout) as EnvironmentChanges)
     }
     case 'flake': {
       // Without the flag, nix would write a flake.lock into the workspace and so into the task's changes
-      const { stdout } = await execFileAsync('nix', ['print-dev-env', '--json', '--no-write-lock-file', workspace], {
+      const { stdout } = await runChecked('nix', ['print-dev-env', '--json', '--no-write-lock-file', workspace], {
         cwd: workspace,
-        maxBuffer: OUTPUT_LIMIT,
+        timeoutMs: envTimeoutMs,
       })
 
       return flakeChanges(stdout, process.env['PATH'] ?? '')
@@ -90,23 +107,25 @@ async function findStoreCopy(workspace: string): Promise<string | undefined> {
   if (!existsSync(join(workspace, 'flake.nix'))) {
     return undefined
   }
-  const { stdout } = await execFileAsync('nix', [
-    'flake',
-    'metadata',
-    '--json',
-    '--no-write-lock-file',
-    `path:${workspace}`,
-  ])
+  const { stdout } = await runChecked(
+    'nix',
+    ['flake', 'metadata', '--json', '--no-write-lock-file', `path:${workspace}`],
+    { timeoutMs: envTimeoutMs },
+  )
 
   return (JSON.parse(stdout) as { path: string }).path
 }
 
 async function runSetup(workspace: string, env: NodeJS.ProcessEnv, command: string): Promise<void> {
   try {
-    await execFileAsync('sh', ['-c', command], { cwd: workspace, env, maxBuffer: OUTPUT_LIMIT })
+    await runChecked('sh', ['-c', command], {
+      cwd: workspace,
+      env,
+      timeoutMs: setupTimeoutMs,
+    })
   } catch (error) {
     const failure = error as { stdout?: string; stderr?: string; message: string }
-    const output = `${failure.stdout ?? ''}${failure.stderr ?? ''}`.slice(-OUTPUT_TAIL)
+    const output = `${failure.stdout ?? ''}${failure.stderr ?? ''}`.slice(-outputTailLength)
     throw new Error(`Setup command \`${command}\` failed: ${output === '' ? failure.message : output}`)
   }
 }
@@ -141,7 +160,7 @@ export async function releaseEnvironment(environment: TaskEnvironment): Promise<
     return
   }
   try {
-    await execFileAsync('nix', ['store', 'delete', environment.storeCopy])
+    await runChecked('nix', ['store', 'delete', environment.storeCopy], { timeoutMs: releaseTimeoutMs })
   } catch {
     // Still alive: another gc root holds the same content, for example the main workspace's own copy
   }

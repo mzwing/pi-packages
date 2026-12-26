@@ -1,10 +1,10 @@
 import type { CatalogSnapshot } from './catalog/store.js'
-import type { ResolvedConfig } from './types.js'
+import type { ResolvedConfig } from './config.js'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { CatalogStore } from './catalog/store.js'
 import { loadConfig } from './config.js'
 import { ProviderApplier } from './providers/applier.js'
-import { buildCompletions, COMMAND_NAME, formatDetail, formatSummary } from './ui/command.js'
+import { buildCompletions, commandName, formatDetail, formatSummary } from './ui/command.js'
 import { describeError, warn } from './util.js'
 
 export default function modelInfo(pi: ExtensionAPI): void {
@@ -94,7 +94,7 @@ export default function modelInfo(pi: ExtensionAPI): void {
     pending = undefined
   })
 
-  pi.registerCommand(COMMAND_NAME, {
+  pi.registerCommand(commandName, {
     description: 'Inspect the model metadata pi-model-info resolved for your third-party providers',
     getArgumentCompletions: prefix => buildCompletions(applier.getReports(), prefix),
     async handler(args, ctx) {

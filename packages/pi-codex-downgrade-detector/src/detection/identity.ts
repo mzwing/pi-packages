@@ -1,5 +1,5 @@
 /** A convenience, never the source of truth: an unranked slug is unrecorded, never fine */
-const MODEL_TIERS: Record<string, number> = {
+const builtInModelTiers: Record<string, number> = {
   'gpt-6-astra': 100,
   'gpt-6.1-sol': 96,
   'gpt-6-sol': 94,
@@ -14,7 +14,7 @@ const MODEL_TIERS: Record<string, number> = {
   'gpt-5.2': 15,
 }
 
-const OPENAI_PREFIXES = [
+const openaiPrefixes = [
   'gpt-',
   'gpt3',
   'gpt4',
@@ -31,9 +31,9 @@ const OPENAI_PREFIXES = [
 ]
 
 /** Smallest first. The class orders two OpenAI slugs before their version does */
-const OPENAI_CLASSES = ['luna', 'terra', 'sol', 'astra']
+const openaiClasses = ['luna', 'terra', 'sol', 'astra']
 
-const SMALL_MODEL_MARKERS = new Set([
+const smallModelMarkers = new Set([
   'mini',
   'nano',
   'small',
@@ -50,11 +50,96 @@ const SMALL_MODEL_MARKERS = new Set([
   'haiku',
 ])
 
-const LARGE_MODEL_MARKERS = new Set(['pro', 'max', 'ultra', 'opus', 'large', 'heavy', 'xl'])
+const largeModelMarkers = new Set(['pro', 'max', 'ultra', 'opus', 'large', 'heavy', 'xl'])
 
-// '5.6' -> [5, 6]; '4o' -> [4] plus a trailing variant token 'o'
-const VERSION_TOKEN = /^v?(\d+(?:\.\d+)*)([a-z]*)$/
-const SLUG_SPLIT = /[-_/:\s]+/
+function isSlugDelimiter(char: string): boolean {
+  if (
+    char === '-' ||
+    char === '_' ||
+    char === '/' ||
+    char === ':' ||
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\v' ||
+    char === '\f'
+  ) {
+    return true
+  }
+
+  // Fallback for non-ASCII whitespace so delimiter splitting matches `\s`
+  return char.charCodeAt(0) > 127 && char.trim().length === 0
+}
+
+function splitSlugTokens(slug: string): string[] {
+  const tokens: string[] = []
+  let start = -1
+  for (let index = 0; index <= slug.length; index += 1) {
+    const char = slug[index]
+    const isBoundary = char === undefined || isSlugDelimiter(char)
+    if (isBoundary && start >= 0) {
+      tokens.push(slug.slice(start, index))
+      start = -1
+    } else if (!isBoundary && start < 0) {
+      start = index
+    }
+  }
+
+  return tokens
+}
+
+// Parses tokens like '5.6' -> [5, 6] or '4o' -> [4] with suffix 'o'
+function parseVersionToken(token: string): { version: number[]; suffix: string } | undefined {
+  let index = token.startsWith('v') ? 1 : 0
+  const version: number[] = []
+  while (index <= token.length) {
+    const start = index
+    while (index < token.length) {
+      const char = token[index]
+      if (char === undefined || char < '0' || char > '9') {
+        break
+      }
+      index += 1
+    }
+    if (index === start) {
+      return undefined
+    }
+    version.push(Number(token.slice(start, index)))
+    if (token[index] !== '.') {
+      break
+    }
+    index += 1
+  }
+
+  const suffixStart = index
+  while (index < token.length) {
+    const char = token[index]
+    if (char === undefined || char < 'a' || char > 'z') {
+      return undefined
+    }
+    index += 1
+  }
+
+  return { version, suffix: token.slice(suffixStart) }
+}
+
+function findRecordedBase(key: string, recorded: ReadonlySet<string>, maxRecordedLength: number): string | undefined {
+  if (recorded.has(key)) {
+    return key
+  }
+  for (let index = Math.min(key.length - 1, maxRecordedLength); index > 0; index -= 1) {
+    const char = key[index]
+    if (char === '-' || char === '_') {
+      const prefix = key.slice(0, index)
+      if (recorded.has(prefix)) {
+        return prefix
+      }
+    }
+  }
+
+  return undefined
+}
 
 export interface ModelIdentity {
   /** Trimmed and lowercased slug */
@@ -65,7 +150,7 @@ export interface ModelIdentity {
   variant: string | undefined
   sizeMarker: string | undefined
   largeMarker: string | undefined
-  /** Index into `OPENAI_CLASSES` */
+  /** Index into `openaiClasses` */
   classRank: number | undefined
   known: boolean
   /** The recorded slug this one is, or extends with a server-side suffix */
@@ -82,22 +167,55 @@ type SlugShape = Pick<
 
 /** 'gpt-5.7-mini' parses as openai, family gpt, version [5, 7], marker 'mini' without being recorded anywhere */
 function parseSlug(slug: string): SlugShape {
-  const vendor = OPENAI_PREFIXES.some(prefix => slug.startsWith(prefix)) ? 'openai' : 'other'
-  const [family, ...rest] = slug.split(SLUG_SPLIT).filter(token => token.length > 0)
-  const versionAt = rest.findIndex(token => VERSION_TOKEN.test(token))
-  const [, digits, suffix] = VERSION_TOKEN.exec(rest[versionAt] ?? '') ?? []
-  const tail = versionAt < 0 ? rest : [suffix ?? '', ...rest.slice(versionAt + 1)].filter(token => token !== '')
-  const openaiClass = vendor === 'openai' ? rest.find(token => OPENAI_CLASSES.includes(token)) : undefined
+  const vendor = openaiPrefixes.some(prefix => slug.startsWith(prefix)) ? 'openai' : 'other'
+  const [family, ...rest] = splitSlugTokens(slug)
+  let version: number[] = []
+  let versionIndex = -1
+  let versionSuffix = ''
+  // Markers sit mid-slug too ('claude-opus-5'), not only in the tail
+  let sizeMarker: string | undefined
+  let largeMarker: string | undefined
+  let classRank: number | undefined
+
+  for (const [index, token] of rest.entries()) {
+    if (versionIndex < 0) {
+      const parsed = parseVersionToken(token)
+      if (parsed !== undefined) {
+        version = parsed.version
+        versionIndex = index
+        versionSuffix = parsed.suffix
+      }
+    }
+    if (vendor === 'openai' && classRank === undefined) {
+      const rank = openaiClasses.indexOf(token)
+      if (rank >= 0) {
+        classRank = rank
+      }
+    }
+    if (sizeMarker === undefined && smallModelMarkers.has(token)) {
+      sizeMarker = token
+    }
+    if (largeMarker === undefined && largeModelMarkers.has(token)) {
+      largeMarker = token
+    }
+  }
+
+  let tail: string[]
+  if (versionIndex < 0) {
+    tail = rest
+  } else {
+    const afterVersion = rest.slice(versionIndex + 1)
+    tail = versionSuffix === '' ? afterVersion : [versionSuffix, ...afterVersion]
+  }
 
   return {
     vendor,
     family,
-    version: digits === undefined ? [] : digits.split('.').map(Number),
+    version,
     variant: tail.length > 0 ? tail.join('-') : undefined,
-    // Markers sit mid-slug too ('claude-opus-5'), not only in the tail
-    sizeMarker: rest.find(token => SMALL_MODEL_MARKERS.has(token)),
-    largeMarker: rest.find(token => LARGE_MODEL_MARKERS.has(token)),
-    classRank: openaiClass === undefined ? undefined : OPENAI_CLASSES.indexOf(openaiClass),
+    sizeMarker,
+    largeMarker,
+    classRank,
   }
 }
 
@@ -118,22 +236,31 @@ export function compareVersions(left: number[], right: number[]): number {
  * then falls back to its shape, so an unrecorded model is still judged rather than waved through
  */
 export function createIdentityResolver(tiers: Record<string, number>, registrySlugs: readonly string[]): IdentifyModel {
-  const ranks = new Map(Object.entries({ ...MODEL_TIERS, ...tiers }))
-  const recorded = new Set([...ranks.keys(), ...registrySlugs.map(slug => slug.trim().toLowerCase())])
-  const longestFirst = [...recorded].sort((left, right) => right.length - left.length)
+  const ranks = new Map(Object.entries(builtInModelTiers))
+  for (const [slug, rank] of Object.entries(tiers)) {
+    ranks.set(slug, rank)
+  }
+  const recorded = new Set(ranks.keys())
+  for (const slug of registrySlugs) {
+    recorded.add(slug.trim().toLowerCase())
+  }
+  let maxRecordedLength = 0
+  for (const slug of recorded) {
+    if (slug.length > maxRecordedLength) {
+      maxRecordedLength = slug.length
+    }
+  }
 
   return slug => {
     const key = slug.trim().toLowerCase()
-    const base = recorded.has(key)
-      ? key
-      : longestFirst.find(candidate => key.startsWith(`${candidate}-`) || key.startsWith(`${candidate}_`))
+    const base = findRecordedBase(key, recorded, maxRecordedLength)
 
     return {
       ...parseSlug(base ?? key),
       key,
       known: base !== undefined,
       base,
-      tier: ranks.get(key) ?? (base === undefined ? undefined : ranks.get(base)),
+      tier: base === undefined ? undefined : ranks.get(base),
     }
   }
 }

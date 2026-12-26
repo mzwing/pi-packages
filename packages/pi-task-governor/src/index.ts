@@ -8,8 +8,8 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 import { dirname } from 'node:path'
 import process from 'node:process'
-import { MAIL_EVENT } from '@mzwing/pi-session-hub/api'
-import { EXTENSION_ID } from './config.js'
+import { mailEvent } from '@mzwing/pi-session-hub/api'
+import { describeError, extensionId } from './config.js'
 import { activateCoordinatorTools, coordinate, registerCoordinatorTools, renderBoard } from './roles/coordinator.js'
 import { registerDeclareTools } from './roles/declare.js'
 import { announceExit, registerExecutor } from './roles/executor.js'
@@ -17,37 +17,86 @@ import { handoffMessage, roleSection } from './roles/prompts.js'
 import { registerReviewerTools } from './roles/reviewer.js'
 import { registerWorkTools } from './roles/work.js'
 import { childBinding } from './sessions/children.js'
-import { governBash, registerGuard, writeShims } from './sessions/guard.js'
+import { governBash, governEdit, governWrite, registerGuard, writeShims } from './sessions/guard.js'
 import { requireRole, resumesLease } from './sessions/runtime.js'
-import { createScheduler, executorStatus, STORE_FLAG } from './tasks/scheduler.js'
+import { createScheduler, executorStatus, storeFlagName } from './tasks/scheduler.js'
 import { findRepoRoot, readState, storeDirectory, storeExists, updateState } from './tasks/store.js'
 import { claimedRoot, isOpen, waitsFor } from './tasks/task.js'
-import { describeError } from './tooling.js'
 import { loadEnvironment } from './workspace/env.js'
 
-const SUBCOMMANDS = ['coordinate', 'pause', 'resume', 'unlock', 'handoff']
-const DEFAULT_UNLOCK_MINUTES = 30
-const WORDS = /\s+/
+const subcommands = ['coordinate', 'pause', 'resume', 'unlock', 'handoff']
+const defaultUnlockMinutes = 30
+
+function wordEnd(text: string): number {
+  let index = 0
+  while (index < text.length && text[index]!.trim() !== '') {
+    index += 1
+  }
+
+  return index
+}
 
 function statusText(state: State): string {
-  const roots = Object.values(state.tasks).filter(task => task.parentId === undefined)
-  const statuses = roots.flatMap(task =>
-    task.claim === undefined || !isOpen(task) ? [] : [executorStatus(task.claim)],
-  )
-  const count = (status: string): number => statuses.filter(current => current === status).length
-  const declared = roots.filter(task => task.state === 'declared')
-  const waiting = declared.filter(task => waitsFor(state, task).length > 0).length
-  const part = (amount: number, label: string): string[] => (amount > 0 ? [`${amount} ${label}`] : [])
+  let active = 0
+  let queued = 0
+  let waiting = 0
+  let asking = 0
+  let stalled = 0
+  let toSignOff = 0
+  for (const task of Object.values(state.tasks)) {
+    if (task.parentId !== undefined) {
+      continue
+    }
+    if (task.state === 'declared') {
+      if (waitsFor(state, task).length > 0) {
+        waiting += 1
+      } else {
+        queued += 1
+      }
+      continue
+    }
+    if (task.state === 'approving' && task.approval === undefined) {
+      toSignOff += 1
+    }
+    if (task.claim !== undefined && isOpen(task)) {
+      switch (executorStatus(task.claim)) {
+        case 'preparing':
+        case 'running':
+          active += 1
+          break
+        case 'asking':
+          asking += 1
+          break
+        case 'stalled':
+          stalled += 1
+          break
+        case 'handed-off':
+        case 'stopped':
+          break
+      }
+    }
+  }
+  const parts = [`governor ${active}/${state.config.maxExecutors}`]
+  if (queued > 0) {
+    parts.push(`${queued} queued`)
+  }
+  if (waiting > 0) {
+    parts.push(`${waiting} waiting`)
+  }
+  if (asking > 0) {
+    parts.push(`${asking} asking`)
+  }
+  if (stalled > 0) {
+    parts.push(`${stalled} stalled`)
+  }
+  if (toSignOff > 0) {
+    parts.push(`${toSignOff} to sign off`)
+  }
+  if (state.paused) {
+    parts.push('paused')
+  }
 
-  return [
-    `governor ${count('preparing') + count('running')}/${state.config.maxExecutors}`,
-    ...part(declared.length - waiting, 'queued'),
-    ...part(waiting, 'waiting'),
-    ...part(count('asking'), 'asking'),
-    ...part(count('stalled'), 'stalled'),
-    ...part(roots.filter(task => task.state === 'approving' && task.approval === undefined).length, 'to sign off'),
-    ...(state.paused ? ['paused'] : []),
-  ].join(' · ')
+  return parts.join(' · ')
 }
 
 /**
@@ -99,7 +148,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
   let ui: ExtensionUIContext | undefined
 
   function refreshStatus(): void {
-    ui?.setStatus(EXTENSION_ID, runtime?.role === 'coordinator' ? statusText(readState(runtime.store)) : undefined)
+    ui?.setStatus(extensionId, runtime?.role === 'coordinator' ? statusText(readState(runtime.store)) : undefined)
   }
 
   const scheduler = createScheduler(
@@ -125,13 +174,15 @@ export default function taskGovernor(pi: ExtensionAPI): void {
     runtime = governed
     writeShims(governed.store)
     governBash(pi, ctx, host.runtime)
+    governEdit(pi, ctx, host.runtime)
+    governWrite(pi, ctx, host.runtime)
   }
 
-  pi.registerFlag(STORE_FLAG, { description: 'Store of the task an executor session works on', type: 'string' })
+  pi.registerFlag(storeFlagName, { description: 'Store of the task an executor session works on', type: 'string' })
 
   pi.on('session_start', (_event, ctx) => {
     ui = ctx.ui
-    const flag = pi.getFlag(STORE_FLAG)
+    const flag = pi.getFlag(storeFlagName)
     const resolved = resolveRuntime(ctx, typeof flag === 'string' ? flag : undefined)
     if (resolved === undefined) {
       return
@@ -191,7 +242,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
     }
   })
 
-  pi.events.on(MAIL_EVENT, () => scheduler.tick())
+  pi.events.on(mailEvent, () => scheduler.tick())
 
   pi.on('session_shutdown', async () => {
     if (runtime?.role === 'executor') {
@@ -210,18 +261,24 @@ export default function taskGovernor(pi: ExtensionAPI): void {
   registerReviewerTools(pi, host)
 
   pi.registerCommand('governor', {
-    description: `Show the task tree, or ${SUBCOMMANDS.join(' | ')}`,
+    description: `Show the task tree, or ${subcommands.join(' | ')}`,
     getArgumentCompletions: prefix =>
-      SUBCOMMANDS.filter(subcommand => subcommand.startsWith(prefix.trim())).map(subcommand => ({
-        value: subcommand,
-        label: subcommand,
-      })),
+      subcommands
+        .filter(subcommand => subcommand.startsWith(prefix.trim()))
+        .map(subcommand => ({
+          value: subcommand,
+          label: subcommand,
+        })),
     handler: async (args, ctx) => {
       // Agents can run commands headlessly through `pi -p "/…"`; only the human's TUI may govern
       if (ctx.mode !== 'tui') {
         return
       }
-      const [subcommand = '', argument] = args.trim().split(WORDS)
+      const trimmed = args.trim()
+      const subcommandEnd = wordEnd(trimmed)
+      const subcommand = trimmed.slice(0, subcommandEnd)
+      const rest = trimmed.slice(subcommandEnd).trimStart()
+      const argument = rest === '' ? undefined : rest.slice(0, wordEnd(rest))
       try {
         switch (subcommand) {
           case '':
@@ -252,7 +309,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
               throw new Error('The coordinator runs git, jj and pi unblocked.')
             }
             const { store, sessionId } = runtime
-            const minutes = argument === undefined ? DEFAULT_UNLOCK_MINUTES : Number(argument)
+            const minutes = argument === undefined ? defaultUnlockMinutes : Number(argument)
             if (!Number.isFinite(minutes) || minutes < 0) {
               throw new Error('Usage: /governor unlock [minutes], where 0 locks again.')
             }
@@ -288,7 +345,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
             return
           }
           default:
-            ctx.ui.notify(`Usage: /governor [${SUBCOMMANDS.join(' | ')}]`, 'warning')
+            ctx.ui.notify(`Usage: /governor [${subcommands.join(' | ')}]`, 'warning')
         }
       } catch (error) {
         ctx.ui.notify(describeError(error), 'error')

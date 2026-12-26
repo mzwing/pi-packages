@@ -1,6 +1,6 @@
 export type { AutoReviewConfig } from './config/config.js'
-export { DEFAULT_CONFIG } from './config/config.js'
-export { buildSystemPrompt, FIXED_REVIEW_PROTOCOL, POLICY_REVISION } from './presets/codex/policy.js'
+export { defaultConfig } from './config/config.js'
+export { buildSystemPrompt, fixedReviewProtocol, policyRevision } from './presets/codex/policy.js'
 export type { ReviewPrompt } from './presets/codex/review-prompt.js'
 export { buildReviewPrompt } from './presets/codex/review-prompt.js'
 export type { RenderedTranscript } from './presets/codex/transcript.js'
@@ -12,11 +12,11 @@ export type { ClaudeCodeTranscript } from './presets/claude-code/transcript.js'
 export type { ClaudeCodeFastVerdict, ClaudeCodeVerdict } from './presets/claude-code/verdict.js'
 export {
   buildSystemPrompt as buildClaudeCodeSystemPrompt,
-  POLICY_REVISION as CLAUDE_CODE_POLICY_REVISION,
+  policyRevision as claudeCodePolicyRevision,
 } from './presets/claude-code/policy.js'
 export {
   buildReviewMessage as buildClaudeCodeReviewMessage,
-  THINKING_PROMPT as CLAUDE_CODE_THINKING_PROMPT,
+  thinkingPrompt as claudeCodeThinkingPrompt,
 } from './presets/claude-code/review-prompt.js'
 export { renderTranscript as renderClaudeCodeTranscript } from './presets/claude-code/transcript.js'
 export {

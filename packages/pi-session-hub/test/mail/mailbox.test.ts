@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { listenForMail, readQueue, removeMail, sendMail, stopListening } from '../../src/mail/mailbox.js'
-import { useAgentDir } from '../helpers.js'
+import { invalidSessionIds, useAgentDir } from '../helpers.js'
 
 function outgoing(body: string, to = 'bob') {
   return { from: 'alice', fromName: undefined, to, body, wake: true }
@@ -38,5 +38,9 @@ describe('mailbox', () => {
     expect(readQueue('bob').map(mail => mail.body)).toEqual(['first', 'second'])
     removeMail(first)
     expect(readQueue('bob')).toEqual([second])
+  })
+
+  it.each(invalidSessionIds)('rejects unsafe recipient id %j', async id => {
+    await expect(sendMail(outgoing('ping', id))).rejects.toThrow('Invalid session id')
   })
 })

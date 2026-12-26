@@ -3,7 +3,15 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
-import { hubPath, listEntries, listJsonFiles, readJson, writeJsonAtomic } from '../files.js'
+import {
+  assertValidSessionId,
+  hubPath,
+  listEntries,
+  listJsonFiles,
+  listNames,
+  readJson,
+  writeJsonAtomic,
+} from '../files.js'
 
 /** A running session, written by that session itself at start and removed at shutdown */
 export interface SessionRecord {
@@ -23,7 +31,7 @@ export interface StoredSession {
 }
 
 function recordPath(id: string): string {
-  return hubPath('registry', `${id}.json`)
+  return hubPath('registry', `${assertValidSessionId(id)}.json`)
 }
 
 /** Sessions run as this user, so a pid owned by anyone else (EPERM) was reused and counts as dead too */
@@ -60,21 +68,31 @@ export function findLiveSession(id: string): SessionRecord | undefined {
 }
 
 export function listLiveSessions(): SessionRecord[] {
-  return listJsonFiles(hubPath('registry')).flatMap(name => findLiveSession(name.slice(0, -'.json'.length)) ?? [])
+  const live: SessionRecord[] = []
+  for (const name of listJsonFiles(hubPath('registry'))) {
+    const session = findLiveSession(name.slice(0, -'.json'.length))
+    if (session !== undefined) {
+      live.push(session)
+    }
+  }
+
+  return live
 }
 
 /** Pi names every session file `<timestamp>_<id>.jsonl`, with no `_` in the timestamp, so the name finds one unread */
 function findSessionFile(id: string): string | undefined {
   const root = join(getAgentDir(), 'sessions')
+  const target = `${id}.jsonl`
   for (const project of listEntries(root)) {
     if (!project.isDirectory() && !project.isSymbolicLink()) {
       continue
     }
-    const file = listEntries(join(root, project.name)).find(
-      entry => entry.name.slice(entry.name.indexOf('_') + 1) === `${id}.jsonl`,
-    )
-    if (file !== undefined) {
-      return join(root, project.name, file.name)
+    const projectDirectory = join(root, project.name)
+    for (const name of listNames(projectDirectory)) {
+      const separator = name.indexOf('_')
+      if (separator !== -1 && name.length - separator - 1 === target.length && name.endsWith(target)) {
+        return join(projectDirectory, name)
+      }
     }
   }
 

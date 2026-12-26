@@ -153,7 +153,7 @@ describe('/permission-auto-review', () => {
     await harness.run('defaults')
 
     const message = String(harness.notify.mock.calls[0]?.[0])
-    expect(message).toMatch(/\nhard_deny: Data Exfiltration$/)
+    expect(message.split('\n').at(-1)).toBe('hard_deny: Data Exfiltration')
     expect(message).toContain('soft_deny: Git Destructive, Irreversible Local Destruction, ')
   })
 
@@ -169,6 +169,13 @@ describe('/permission-auto-review', () => {
     const message = String(harness.notify.mock.calls[1]?.[0])
     expect(message).toContain('reasoning=low (default)')
     expect(message).toContain('(ignored until Pi trusts this project)')
+
+    await harness.run('reset project')
+    expect(harness.notify).toHaveBeenLastCalledWith(
+      'Project config is ignored until Pi trusts this project.',
+      'warning',
+    )
+    expect(readFileSync(configPath(workspace.cwd, 'project'), 'utf8')).toContain('"high"')
   })
 
   it('edits the retry count and the attempt timeout', async () => {

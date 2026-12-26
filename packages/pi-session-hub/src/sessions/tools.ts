@@ -10,10 +10,9 @@ import { findLiveSession, findSession, listLiveSessions } from './registry.js'
 import { logPath, spawnSession } from './spawn.js'
 import { readTranscript } from './transcript.js'
 
-const RECENT_LIMIT = 10
-export const DEFAULT_TRANSCRIPT: TranscriptOptions = { last: 20, tools: false }
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-const COMMAND_OR_FILE_PROMPT = /^\s*[/@]/
+const recentSessionLimit = 10
+export const defaultTranscript: TranscriptOptions = { last: 20, tools: false }
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
 function textResult(text: string): { content: { type: 'text'; text: string }[]; details: undefined } {
   return { content: [{ type: 'text', text }], details: undefined }
@@ -29,7 +28,7 @@ export async function describeSessions(ctx: ExtensionContext): Promise<string> {
   const running = new Set(live.map(record => record.id))
   const recent = (await SessionManager.list(ctx.cwd))
     .sort((left, right) => right.modified.getTime() - left.modified.getTime())
-    .slice(0, RECENT_LIMIT)
+    .slice(0, recentSessionLimit)
 
   return [
     'Running sessions:',
@@ -79,15 +78,15 @@ export function registerSessionTools(pi: ExtensionAPI): void {
         last: Type.Optional(
           Type.Integer({
             minimum: 1,
-            description: `How many items to show, newest last (default ${DEFAULT_TRANSCRIPT.last})`,
+            description: `How many items to show, newest last (default ${defaultTranscript.last})`,
           }),
         ),
         tools: Type.Optional(Type.Boolean({ description: 'Include tool results (default false)' })),
       }),
       async execute(_toolCallId, params) {
         const transcript = await describeTranscript(params.session, {
-          last: params.last ?? DEFAULT_TRANSCRIPT.last,
-          tools: params.tools ?? DEFAULT_TRANSCRIPT.tools,
+          last: params.last ?? defaultTranscript.last,
+          tools: params.tools ?? defaultTranscript.tools,
         })
         if (transcript === undefined) {
           throw new Error(`No session has the id ${params.session}.`)
@@ -152,14 +151,13 @@ export function registerSessionTools(pi: ExtensionAPI): void {
         ),
         name: Type.Optional(Type.String({ description: 'Session name' })),
         model: Type.Optional(Type.String({ description: 'provider/model (default: the Pi default)' })),
-        // What pi-ai's StringEnum builds, which Pi 1.5 types for pi-schema instead of TypeBox
-        thinking: Type.Optional(
-          Type.Unsafe<(typeof THINKING_LEVELS)[number]>({ type: 'string', enum: THINKING_LEVELS }),
-        ),
+        // What pi-ai's StringEnum builds, which Pi types for pi-schema instead of TypeBox
+        thinking: Type.Optional(Type.Unsafe<(typeof thinkingLevels)[number]>({ type: 'string', enum: thinkingLevels })),
         resume: Type.Optional(Type.String({ description: 'Id of a stopped session to continue with the prompt' })),
       }),
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-        if (COMMAND_OR_FILE_PROMPT.test(params.prompt)) {
+        const trimmedPrompt = params.prompt.trimStart()
+        if (trimmedPrompt.startsWith('/') || trimmedPrompt.startsWith('@')) {
           throw new Error('A prompt starting with "/" or "@" would run a command or attach a file there; reword it.')
         }
         let sessionId: string = randomUUID()

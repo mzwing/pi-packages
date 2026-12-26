@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { defaultConfig } from '../../src/config.js'
 import { findRepoRoot, initStore, readState, storeDirectory, updateState } from '../../src/tasks/store.js'
-import { DEAD_PID, useWorkspace } from '../helpers.js'
+import { deadPid, useWorkspace } from '../helpers.js'
 
 describe('store', () => {
   const workspace = useWorkspace()
@@ -20,7 +20,7 @@ describe('store', () => {
 
   it('saves a change and discards one that throws', () => {
     const store = storeDirectory(workspace.repo)
-    initStore(store, DEFAULT_CONFIG)
+    initStore(store, defaultConfig)
 
     updateState(store, state => {
       state.seq = 7
@@ -37,9 +37,9 @@ describe('store', () => {
 
   it('takes over a lock left by a dead process or held for too long', () => {
     const store = storeDirectory(workspace.repo)
-    initStore(store, DEFAULT_CONFIG)
+    initStore(store, defaultConfig)
     for (const owner of [
-      { pid: DEAD_PID, at: Date.now() },
+      { pid: deadPid, at: Date.now() },
       { pid: process.pid, at: 0 },
     ]) {
       mkdirSync(join(store, 'lock'))

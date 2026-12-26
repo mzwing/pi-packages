@@ -3,7 +3,7 @@ import process from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import { readState, storeDirectory, updateState } from '../src/tasks/store.js'
 import { claimRoot, declareRoot } from '../src/tasks/task.js'
-import { DEAD_PID, PARSER_SPEC, signedOff, useWorkspace } from './helpers.js'
+import { deadPid, parserSpec, signedOff, useWorkspace } from './helpers.js'
 import { loadGovernor } from './pi.js'
 
 vi.mock(import('@mzwing/pi-session-hub/api'), async importOriginal => ({
@@ -48,8 +48,8 @@ describe('governor extension', () => {
     await governor.command('coordinate')
     await governor.command('pause')
 
-    await governor.tool('task_declare', PARSER_SPEC)
-    await expect(governor.tool('task_declare', { ...PARSER_SPEC, bookmark: 'nonexistent' })).rejects.toThrow(
+    await governor.tool('task_declare', parserSpec)
+    await expect(governor.tool('task_declare', { ...parserSpec, bookmark: 'nonexistent' })).rejects.toThrow(
       'nonexistent',
     )
     expect(governor.statuses.at(-1)).toBe('governor 0/3 · 1 queued · paused')
@@ -61,7 +61,7 @@ describe('governor extension', () => {
 
     const bystander = loadGovernor({ cwd: workspace.repo, sessionId: 'bystander' })
     await bystander.start()
-    await expect(bystander.tool('task_declare', PARSER_SPEC)).rejects.toThrow('Only the coordinator session')
+    await expect(bystander.tool('task_declare', parserSpec)).rejects.toThrow('Only the coordinator session')
   })
 
   it('has a task that stalled before its executor started declared again rather than answered', async () => {
@@ -69,7 +69,7 @@ describe('governor extension', () => {
     await governor.start()
     await governor.command('coordinate')
     updateState(storeDirectory(workspace.repo), state => {
-      declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
+      declareRoot(state, parserSpec, 'main', [], 'boss', 1)
       claimRoot(
         state,
         'T1',
@@ -120,12 +120,12 @@ describe('governor extension', () => {
     await governor.command('pause')
     const store = storeDirectory(workspace.repo)
     updateState(store, state => {
-      declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
+      declareRoot(state, parserSpec, 'main', [], 'boss', 1)
       for (const [id, pid] of [
-        ['T2', DEAD_PID],
+        ['T2', deadPid],
         ['T3', process.pid],
       ] as const) {
-        declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
+        declareRoot(state, parserSpec, 'main', [], 'boss', 1)
         claimRoot(
           state,
           id,
@@ -216,7 +216,7 @@ describe('governor extension', () => {
     })
 
     updateState(storeDirectory(workspace.repo), state => {
-      state.lease = { sessionId: 'boss', pid: DEAD_PID }
+      state.lease = { sessionId: 'boss', pid: deadPid }
     })
     const resumed = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
     await resumed.start()

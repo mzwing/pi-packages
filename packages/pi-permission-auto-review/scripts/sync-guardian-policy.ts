@@ -2,13 +2,13 @@
 //
 //   pnpm sync:guardian-policy [--ref <ref>] [--pin]
 //
-// Exits non-zero when upstream moved. Pin only after porting: POLICY_REVISION goes into the permission review log,
+// Exits non-zero when upstream moved. Pin only after porting: policyRevision goes into the permission review log,
 // so a pin that outruns the text is a false audit record. GITHUB_TOKEN lifts the anonymous rate limit
 import { readFileSync, writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { UPSTREAM_DIRECTORY, UPSTREAM_FILES, UPSTREAM_REPO, UPSTREAM_REVISION } from '../src/presets/codex/upstream.ts'
+import { upstreamDirectory, upstreamFiles, upstreamRepo, upstreamRevision } from '../src/presets/codex/upstream.ts'
 
 interface Commit {
   sha: string
@@ -16,8 +16,8 @@ interface Commit {
   summary: string
 }
 
-const MANIFEST_PATH = fileURLToPath(new URL('../src/presets/codex/upstream.ts', import.meta.url))
-const REVISION_PATTERN = /(export const UPSTREAM_REVISION = ')[\da-f]{40}(')/
+const manifestPath = fileURLToPath(new URL('../src/presets/codex/upstream.ts', import.meta.url))
+const revisionPattern = /(export const upstreamRevision = ')[\da-f]{40}(')/
 
 const { values } = parseArgs({
   // pnpm forwards the `--` of `pnpm sync:guardian-policy -- --pin`, after which parseArgs would ignore the flag
@@ -35,7 +35,7 @@ const headers: Record<string, string> = {
 }
 
 async function api(path: string): Promise<unknown> {
-  const url = `https://api.github.com/repos/${UPSTREAM_REPO}/${path}`
+  const url = `https://api.github.com/repos/${upstreamRepo}/${path}`
   const response = await fetch(url, { headers })
   if (!response.ok) {
     const hint = response.status === 403 && token === undefined ? ' (set GITHUB_TOKEN to raise the rate limit)' : ''
@@ -61,7 +61,7 @@ function toCommit(raw: RawCommit): Commit | undefined {
 }
 
 function filePath(file: string): string {
-  return `${UPSTREAM_DIRECTORY}/${file}`
+  return `${upstreamDirectory}/${file}`
 }
 
 /** Commits touching `file` at or below `ref`, newest first */
@@ -74,19 +74,19 @@ async function history(file: string, ref: string, since?: string): Promise<Commi
   return raw.map(toCommit).filter((commit): commit is Commit => commit !== undefined)
 }
 
-const pinned = toCommit((await api(`commits/${UPSTREAM_REVISION}`)) as RawCommit)
+const pinned = toCommit((await api(`commits/${upstreamRevision}`)) as RawCommit)
 if (pinned === undefined) {
-  throw new Error(`pinned revision ${UPSTREAM_REVISION} not found in ${UPSTREAM_REPO}`)
+  throw new Error(`pinned revision ${upstreamRevision} not found in ${upstreamRepo}`)
 }
 
-const heads = await Promise.all(UPSTREAM_FILES.map(async file => ({ file, commits: await history(file, values.ref) })))
+const heads = await Promise.all(upstreamFiles.map(async file => ({ file, commits: await history(file, values.ref) })))
 
 // The commits API does not follow renames, so a file with no history moved away rather than stayed unchanged
 const unresolved = heads.filter(head => head.commits.length === 0)
 if (unresolved.length > 0) {
   throw new Error(
     `no commits at ${values.ref} for ${unresolved.map(head => filePath(head.file)).join(', ')}` +
-      ` — check UPSTREAM_DIRECTORY in src/presets/codex/upstream.ts, or pass a --ref that postdates the move`,
+      ` — check upstreamDirectory in src/presets/codex/upstream.ts, or pass a --ref that postdates the move`,
   )
 }
 
@@ -95,10 +95,10 @@ const newest = heads
   .flatMap(head => head.commits.slice(0, 1))
   .reduce((left, right) => (right.committedAt > left.committedAt ? right : left))
 
-console.log(`upstream   ${UPSTREAM_REPO}/${UPSTREAM_DIRECTORY} @ ${values.ref}`)
-console.log(`pinned     ${UPSTREAM_REVISION}  (${pinned.committedAt})`)
+console.log(`upstream   ${upstreamRepo}/${upstreamDirectory} @ ${values.ref}`)
+console.log(`pinned     ${upstreamRevision}  (${pinned.committedAt})`)
 
-if (newest.sha === UPSTREAM_REVISION) {
+if (newest.sha === upstreamRevision) {
   console.log(`resolved   ${newest.sha}  (unchanged)\n\nUpstream has not moved. Nothing to port.`)
   process.exit(0)
 }
@@ -107,9 +107,9 @@ console.log(`resolved   ${newest.sha}  (${newest.committedAt})\n`)
 
 // `since` is inclusive, so drop the pinned commit itself from each list
 const landed = await Promise.all(
-  UPSTREAM_FILES.map(async file => ({
+  upstreamFiles.map(async file => ({
     file,
-    commits: (await history(file, values.ref, pinned.committedAt)).filter(commit => commit.sha !== UPSTREAM_REVISION),
+    commits: (await history(file, values.ref, pinned.committedAt)).filter(commit => commit.sha !== upstreamRevision),
   })),
 )
 
@@ -121,9 +121,9 @@ for (const { file, commits } of landed) {
   console.log(`${file}: ${commits.length} new commit${commits.length === 1 ? '' : 's'}`)
   for (const commit of commits) {
     console.log(`  ${commit.sha.slice(0, 12)}  ${commit.summary}`)
-    console.log(`    https://github.com/${UPSTREAM_REPO}/commit/${commit.sha}`)
+    console.log(`    https://github.com/${upstreamRepo}/commit/${commit.sha}`)
   }
-  console.log(`  full history: https://github.com/${UPSTREAM_REPO}/commits/${values.ref}/${filePath(file)}`)
+  console.log(`  full history: https://github.com/${upstreamRepo}/commits/${values.ref}/${filePath(file)}`)
 }
 
 if (!values.pin) {
@@ -134,6 +134,6 @@ if (!values.pin) {
   process.exit(1)
 }
 
-writeFileSync(MANIFEST_PATH, readFileSync(MANIFEST_PATH, 'utf8').replace(REVISION_PATTERN, `$1${newest.sha}$2`))
+writeFileSync(manifestPath, readFileSync(manifestPath, 'utf8').replace(revisionPattern, `$1${newest.sha}$2`))
 console.log(`\nPinned ${newest.sha} in src/presets/codex/upstream.ts.`)
-console.log('Bump PI_ADAPTATION_REVISION too if you reworded anything Pi-specific.')
+console.log('Bump piAdaptationRevision too if you reworded anything Pi-specific.')

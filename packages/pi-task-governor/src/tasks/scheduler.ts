@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { isAlive, logPath, spawnSession } from '@mzwing/pi-session-hub/api'
-import { executorPrompt, signOffRequest } from '../roles/prompts.js'
-import { describeError } from '../tooling.js'
+import { describeError } from '../config.js'
+import { executorPrompt, maxInlineDiffBytes, maxInlineDiffLines, signOffRequest } from '../roles/prompts.js'
 import { failedChecks } from '../workspace/checks.js'
 import {
   environmentPath,
@@ -20,6 +20,7 @@ import {
   bookmarkCommit,
   changedFiles,
   diff,
+  diffPreview,
   headOf,
   landedAfter,
   mergeInto,
@@ -28,8 +29,8 @@ import {
 import { readState, updateState } from './store.js'
 import { claimRoot, completeMerge, focusOf, isOpen, logEvent, reopen, requireTask, waitsFor } from './task.js'
 
-export const STORE_FLAG = 'governor-store'
-const EXECUTOR_TOOLS: string[] = [
+export const storeFlagName = 'governor-store'
+const executorTools: string[] = [
   'read',
   'grep',
   'find',
@@ -44,7 +45,10 @@ const EXECUTOR_TOOLS: string[] = [
   'session_read',
 ]
 // Executor sessions a task gets between the coordinator's words on it, however each one ends
-const MAX_SESSIONS = 3
+const maxExecutorSessions = 3
+const overlapConcurrency = 4
+const maxSignOffAttempts = 3
+const signOffRetryBaseMs = 1_000
 
 export type ExecutorStatus = 'preparing' | 'running' | 'asking' | 'handed-off' | 'stalled' | 'stopped'
 
@@ -96,18 +100,56 @@ async function overlappingTasks(
     task.base.bookmark!,
     merged.map(other => other.merged!),
   )
-  const overlapWith = async (other: Task, head: string): Promise<{ task: Task; files: string[] }> => ({
-    task: other,
-    files: (await changedFiles(repoRoot, other.base.commit!, head)).filter(file => own.has(file)),
-  })
-  const overlaps = await Promise.all([
-    ...merged.filter(other => landed.includes(other.merged!)).map(async other => overlapWith(other, other.merged!)),
-    ...others
-      .filter(other => isOpen(other) && other.claim?.sessionId !== undefined)
-      .map(async other => overlapWith(other, await headOf(repoRoot, other.claim!.workspace))),
-  ])
+  const landedSet = new Set(landed)
+  const candidates: { task: Task; head?: string }[] = []
+  for (const other of merged) {
+    if (landedSet.has(other.merged!)) {
+      candidates.push({ task: other, head: other.merged! })
+    }
+  }
+  for (const other of others) {
+    if (isOpen(other) && other.claim?.sessionId !== undefined) {
+      candidates.push({ task: other })
+    }
+  }
+  const results: ({ task: Task; files: string[] } | undefined)[] = Array.from({ length: candidates.length })
+  let next = 0
+  let hasError = false
+  let firstError: unknown
+  await Promise.all(
+    Array.from({ length: Math.min(overlapConcurrency, candidates.length) }, async () => {
+      for (;;) {
+        if (hasError) {
+          return
+        }
+        const index = next
+        next += 1
+        const candidate = candidates[index]
+        if (candidate === undefined) {
+          return
+        }
+        try {
+          const head = candidate.head ?? (await headOf(repoRoot, candidate.task.claim!.workspace))
+          const files = (await changedFiles(repoRoot, candidate.task.base.commit!, head)).filter(file => own.has(file))
+          if (files.length > 0) {
+            results[index] = { task: candidate.task, files }
+          }
+        } catch (error) {
+          if (!hasError) {
+            hasError = true
+            firstError = error
+          }
 
-  return overlaps.filter(overlap => overlap.files.length > 0)
+          return
+        }
+      }
+    }),
+  )
+  if (hasError) {
+    throw firstError
+  }
+
+  return results.filter(overlap => overlap !== undefined)
 }
 
 /**
@@ -121,6 +163,7 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
   let again = false
   // By task and review, so a task that passes again is asked about again; a new coordinator session asks anew
   const requested = new Set<string>()
+  const signOffFailures = new Map<string, { attempts: number; retryAt: number }>()
   // One merge at a time, so tasks never race each other for the bookmark; the next starts when it ends
   let merging = false
 
@@ -153,9 +196,9 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
         name: `${task.id} executor: ${task.title}`,
         model,
         thinking,
-        tools: EXECUTOR_TOOLS,
+        tools: executorTools,
         // `--tools` alone keeps MCP tools, which the executor's fixed tool set leaves out
-        args: ['--no-approve', '--no-mcp', `--${STORE_FLAG}`, store],
+        args: ['--no-approve', '--no-mcp', `--${storeFlagName}`, store],
         // Pi's own temporary files, and the in-process developers and reviewers, use it too
         env: { TMPDIR: temporaryDirectory(claim.workspace.path) },
         // So what would ask in the executor, or in its developers and reviewers, is answered by the coordinator
@@ -204,15 +247,15 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
     launch(store, taskId)
   }
 
-  function relaunch(store: string, task: Task, status: ExecutorStatus): void {
-    if (task.claim!.sessions === MAX_SESSIONS) {
+  function relaunch(store: string, task: Task, status: ExecutorStatus): boolean {
+    if (task.claim!.sessions === maxExecutorSessions) {
       stall(
         store,
         task.id,
-        `it went through ${MAX_SESSIONS} executor sessions since your last word on it, and the last one ${status === 'stopped' ? 'stopped before the task ended' : 'handed off'}`,
+        `it went through ${maxExecutorSessions} executor sessions since your last word on it, and the last one ${status === 'stopped' ? 'stopped before the task ended' : 'handed off'}`,
       )
 
-      return
+      return false
     }
     updateState(store, state => {
       const root = requireTask(state, task.id)
@@ -220,13 +263,15 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
       reopen(state, focusOf(state, root).id, 'its executor stopped during the review', Date.now())
     })
     launch(store, task.id)
+
+    return true
   }
 
   async function requestSignOff(repoRoot: string, state: State, task: Task): Promise<void> {
     const [base, head] = [task.base.commit!, task.signedCommit!]
     const [stat, change, overlapping] = await Promise.all([
       diff(repoRoot, base, head, true),
-      diff(repoRoot, base, head, false),
+      diffPreview(repoRoot, base, head, maxInlineDiffLines, maxInlineDiffBytes),
       overlappingTasks(repoRoot, state, task),
     ])
     notify(signOffRequest(state, task, stat, change, overlapping), true)
@@ -329,8 +374,28 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
     for (const task of roots.filter(root => root.state === 'approving')) {
       const request = `${task.id}:${task.reviews.length}`
       if (task.approval === undefined && !requested.has(request)) {
-        requested.add(request)
-        await requestSignOff(repoRoot, state, task)
+        const failure = signOffFailures.get(request)
+        if (failure !== undefined && Date.now() < failure.retryAt) {
+          continue
+        }
+        try {
+          await requestSignOff(repoRoot, state, task)
+          requested.add(request)
+          signOffFailures.delete(request)
+        } catch (error) {
+          const attempts = (failure?.attempts ?? 0) + 1
+          if (attempts >= maxSignOffAttempts) {
+            requested.add(request)
+            signOffFailures.delete(request)
+            notify(
+              `Requesting sign-off for ${task.id} failed after ${attempts} attempts: ${describeError(error)}`,
+              true,
+            )
+          } else {
+            signOffFailures.set(request, { attempts, retryAt: Date.now() + signOffRetryBaseMs * 2 ** (attempts - 1) })
+            notify(`Requesting sign-off for ${task.id} failed: ${describeError(error)}`, false)
+          }
+        }
       } else if (task.approval !== undefined && !merging) {
         merging = true
         void merge(store, repoRoot, task).finally(() => {
@@ -342,20 +407,26 @@ export function createScheduler(host: Host, notify: (message: string, wake: bool
     if (state.paused) {
       return
     }
-    for (const task of roots) {
-      const status =
-        task.claim === undefined || !isOpen(task) || task.state === 'approving' ? undefined : executorStatus(task.claim)
-      if (status === 'stopped' || status === 'handed-off') {
-        relaunch(store, task, status)
-      }
-    }
     const busy = Object.values(readState(store).tasks).filter(
       task => isOpen(task) && task.claim !== undefined && ['preparing', 'running'].includes(executorStatus(task.claim)),
     ).length
+    let slots = Math.max(0, state.config.maxExecutors - busy)
+    for (const task of roots) {
+      const status =
+        task.claim === undefined || !isOpen(task) || task.state === 'approving' ? undefined : executorStatus(task.claim)
+      if (status !== 'stopped' && status !== 'handed-off') {
+        continue
+      }
+      if (task.claim!.sessions === maxExecutorSessions || slots > 0) {
+        if (relaunch(store, task, status)) {
+          slots -= 1
+        }
+      }
+    }
     const queued = roots
       .filter(task => task.state === 'declared' && waitsFor(state, task).length === 0)
       .sort((left, right) => sequence(left) - sequence(right))
-      .slice(0, Math.max(0, state.config.maxExecutors - busy))
+      .slice(0, slots)
     await Promise.all(queued.map(async task => start(store, repoRoot, task.id)))
     host.changed()
   }

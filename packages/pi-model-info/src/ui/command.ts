@@ -1,10 +1,11 @@
 import type { CatalogSnapshot } from '../catalog/store.js'
+import type { SnapshotModel } from '../metadata/merge.js'
+import type { Resolution } from '../metadata/resolver.js'
 import type { ModelReport, ProviderReport, ProviderStrategy } from '../providers/applier.js'
-import type { Resolution, SnapshotModel } from '../types.js'
 
-export const COMMAND_NAME = 'model-info'
+export const commandName = 'model-info'
 
-const COMPLETION_LIMIT = 50
+const completionLimit = 50
 
 interface CompletionItem {
   value: string
@@ -13,7 +14,7 @@ interface CompletionItem {
 }
 
 /** How current each provider's list stays, the one thing the counts cannot tell */
-const STRATEGY_NOTE: Record<ProviderStrategy, string> = {
+const strategyNote: Record<ProviderStrategy, string> = {
   native: 'list re-read live',
   decorate: 'list re-read on refresh',
   replace: 'list fixed for this session',
@@ -48,7 +49,7 @@ export function formatSummary(
     for (const model of report.models) {
       counts[model.resolution.kind] += 1
     }
-    const note = report.strategy === undefined ? '' : ` · ${STRATEGY_NOTE[report.strategy]}`
+    const note = report.strategy === undefined ? '' : ` · ${strategyNote[report.strategy]}`
     lines.push(
       `${report.provider}: ${counts.resolved} completed, ${counts.ambiguous} ambiguous, ` +
         `${counts.unresolved} unresolved (${report.models.length} models)${note}`,
@@ -98,7 +99,7 @@ export function formatDetail(
   )
   const first = matches[0]
   if (first === undefined) {
-    return `No completed model matches '${reference}'. Run /${COMMAND_NAME} to see what is covered.`
+    return `No completed model matches '${reference}'. Run /${commandName} to see what is covered.`
   }
 
   const { report, model } = first
@@ -172,7 +173,7 @@ export function buildCompletions(reports: ProviderReport[], prefix: string): Com
       if (value.toLowerCase().includes(needle)) {
         items.push({ value, label: value, description: model.resolution.kind })
       }
-      if (items.length >= COMPLETION_LIMIT) {
+      if (items.length >= completionLimit) {
         return items
       }
     }

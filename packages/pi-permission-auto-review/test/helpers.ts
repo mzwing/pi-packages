@@ -66,9 +66,9 @@ export function permissionDetails(overrides: Partial<PromptPermissionDetails> = 
   }
 }
 
-export const STALLED_REPLY: Promise<AssistantMessage> = new Promise(() => {})
+export const stalledReply: Promise<AssistantMessage> = new Promise(() => {})
 
-export const USER_ENTRY: SessionEntry = {
+export const userEntry: SessionEntry = {
   type: 'message',
   id: 'user-1',
   parentId: null,
@@ -142,7 +142,7 @@ interface ReviewerHarnessOptions {
 export function createReviewerHarness(options: ReviewerHarnessOptions): ReviewerHarness {
   const replies = [...options.replies]
   const callTimes: number[] = []
-  const branch = [...(options.entries ?? [USER_ENTRY])]
+  const branch = [...(options.entries ?? [userEntry])]
   const streamSimple = vi.fn<StreamSimple>(() => ({
     result: async () => {
       callTimes.push(Date.now())

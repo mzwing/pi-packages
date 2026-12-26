@@ -20,7 +20,7 @@ pi install npm:@gotgenes/pi-permission-system
 pi install npm:@mzwing/pi-permission-auto-review
 ```
 
-Requires Pi 1.5.0 or later and `@gotgenes/pi-permission-system` 37.x – 42.x.
+Requires Pi 1.5.0 or later and `@gotgenes/pi-permission-system` 37.x – 58.x.
 
 ## Usage
 
@@ -77,14 +77,14 @@ Like Codex, a later ask in a session continues the reviewer's conversation and s
 ```ts
 import {
   buildReviewPrompt,
-  DEFAULT_CONFIG,
+  defaultConfig,
   findToolCallInput,
   parseReviewAssessment,
   renderTranscript,
 } from '@mzwing/pi-permission-auto-review/review'
 
 const toolInput = findToolCallInput(sessionEntries, details.toolCallId)
-const prompt = buildReviewPrompt(DEFAULT_CONFIG, renderTranscript(sessionEntries), details, toolInput)
+const prompt = buildReviewPrompt(defaultConfig, renderTranscript(sessionEntries), details, toolInput)
 const assessment = parseReviewAssessment(modelReply)
 ```
 

@@ -1,21 +1,21 @@
 import type { DenialLimiter } from '../presets.js'
 
-const MAX_CONSECUTIVE_DENIALS = 3
-const RECENT_WINDOW_SIZE = 50
-const MAX_RECENT_DENIALS = 10
-const REFUSAL =
+const maxConsecutiveDenials = 3
+const recentWindowSize = 50
+const maxRecentDenials = 10
+const circuitOpenRefusal =
   'Too many denials this turn; further requests are refused unreviewed until the next turn. Ask the user for explicit approval before retrying'
 
 export class DenialCircuitBreaker implements DenialLimiter {
   private consecutiveDenials = 0
-  private recentDenials: boolean[] = []
+  private recentDenials: boolean[] = Array.from<boolean>({ length: recentWindowSize }).fill(false)
+  private recentHead = 0
+  private recentDenialCount = 0
 
   refusal(): string | undefined {
-    const open =
-      this.consecutiveDenials >= MAX_CONSECUTIVE_DENIALS ||
-      this.recentDenials.filter(Boolean).length >= MAX_RECENT_DENIALS
+    const open = this.consecutiveDenials >= maxConsecutiveDenials || this.recentDenialCount >= maxRecentDenials
 
-    return open ? REFUSAL : undefined
+    return open ? circuitOpenRefusal : undefined
   }
 
   recordDenial(): undefined {
@@ -32,13 +32,17 @@ export class DenialCircuitBreaker implements DenialLimiter {
 
   resetTurn(): void {
     this.consecutiveDenials = 0
-    this.recentDenials = []
+    this.recentDenials.fill(false)
+    this.recentHead = 0
+    this.recentDenialCount = 0
   }
 
   private recordRecent(denied: boolean): void {
-    this.recentDenials.push(denied)
-    if (this.recentDenials.length > RECENT_WINDOW_SIZE) {
-      this.recentDenials.shift()
+    const evicted = this.recentDenials[this.recentHead] ?? false
+    if (evicted !== denied) {
+      this.recentDenialCount += denied ? 1 : -1
+      this.recentDenials[this.recentHead] = denied
     }
+    this.recentHead = (this.recentHead + 1) % recentWindowSize
   }
 }

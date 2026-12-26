@@ -118,7 +118,7 @@ it('keeps every voice but the user under its own key, and shows the request when
     '{"compaction_summary":"Earlier work"}',
     '{"user_bash":"git log"}',
   ])
-  expect(rendered.at(-1)).toMatch(/^\{"permission_request":\{"requestId":"request-1"/)
+  expect(rendered.at(-1)?.startsWith('{"permission_request":{"requestId":"request-1"')).toBe(true)
 })
 
 // A terse reply often answers a proposal the previous review already saw
@@ -152,7 +152,7 @@ it('drops the oldest calls before any user line when the transcript runs long, a
   const rendered = renderTranscript(branch, permissionDetails({ toolCallId: 'act' }))
 
   expect(rendered.lines[0]).toBe('{"user":"Start."}')
-  expect(rendered.lines[1]).toMatch(/^\{"omitted":[1-9]\d*\}$/)
+  expect((JSON.parse(rendered.lines[1] ?? '{}') as { omitted?: number }).omitted).toBeGreaterThan(0)
   expect(rendered.lines.at(-2)).toBe('{"user":"Go on."}')
   expect(rendered.lines.at(-1)).toBe('{"bash":{"command":"ls -la"},"id":"32.0"}')
   expect(rendered.stats.transcriptLinesOmitted).toBeGreaterThan(0)

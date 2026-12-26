@@ -1,7 +1,7 @@
 import type { DenialLimit, DenialLimiter } from '../presets.js'
 
-const MAX_CONSECUTIVE_DENIALS = 3
-const MAX_TOTAL_DENIALS = 20
+const maxConsecutiveDenials = 3
+const maxTotalDenials = 20
 
 /** Hands the denial that reaches a limit to the human prompt, then counts that limit afresh */
 export class DenialCounter implements DenialLimiter {
@@ -15,8 +15,8 @@ export class DenialCounter implements DenialLimiter {
   recordDenial(): DenialLimit | undefined {
     this.consecutiveDenials += 1
     this.totalDenials += 1
-    const totalReached = this.totalDenials >= MAX_TOTAL_DENIALS
-    const consecutiveReached = this.consecutiveDenials >= MAX_CONSECUTIVE_DENIALS
+    const totalReached = this.totalDenials >= maxTotalDenials
+    const consecutiveReached = this.consecutiveDenials >= maxConsecutiveDenials
     if (totalReached) {
       this.totalDenials = 0
     }

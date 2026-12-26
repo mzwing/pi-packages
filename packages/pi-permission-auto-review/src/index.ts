@@ -2,31 +2,26 @@ import type { ActivationResult } from './config/command.js'
 import type { AutoReviewConfig } from './config/config.js'
 import type { LoadConfigResult } from './config/store.js'
 import type { ContextFile } from './presets/presets.js'
-import type { PermissionReviewer } from './reviewer/reviewer.js'
+import type { PermissionReviewer, ReviewerVerdict } from './reviewer/reviewer.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import type {
-  Authorizer,
-  AuthorizerVerdict,
-  PermissionsReadyEvent,
-  PermissionsService,
-} from '@gotgenes/pi-permission-system'
+import type { PermissionsReadyEvent, PermissionsService } from '@gotgenes/pi-permission-system'
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { getPermissionsService, PERMISSIONS_READY_CHANNEL } from '@gotgenes/pi-permission-system'
 import { registerAutoReviewCommand } from './config/command.js'
-import { EXTENSION_ID } from './config/config.js'
-import { configPath, loadConfig } from './config/store.js'
+import { extensionId } from './config/config.js'
+import { configPath, describeError, loadConfig } from './config/store.js'
 import { createPermissionReviewer } from './reviewer/reviewer.js'
 
-const AUTHORIZER_NAME = 'auto-review'
-const VERDICT_LABELS = [
+const authorizerName = 'auto-review'
+const verdictLabels = [
   ['allow', 'allowed'],
   ['deny', 'denied'],
   ['defer', 'deferred'],
 ] as const
 
-type Tally = Record<AuthorizerVerdict['kind'], number>
+type VerdictTally = Record<ReviewerVerdict['kind'], number>
 
 /** One reviewer per applied config, so a config change swaps the registered link without a reload */
 interface Generation {
@@ -35,11 +30,11 @@ interface Generation {
   config: AutoReviewConfig | undefined
   controller: AbortController
   resetTurn: () => void
-  authorize: Authorizer['authorize']
+  authorize: PermissionReviewer['authorize']
   dispose: (() => void) | undefined
 }
 
-const deferInvalidConfig: Authorizer['authorize'] = async (details, _query, log) => {
+const deferInvalidConfig: PermissionReviewer['authorize'] = async (details, _query, log) => {
   log.review('auto_review.decision', {
     requestId: details.requestId,
     outcome: 'defer',
@@ -50,28 +45,25 @@ const deferInvalidConfig: Authorizer['authorize'] = async (details, _query, log)
 }
 
 function warn(message: string): void {
-  console.warn(`[${EXTENSION_ID}] ${message}`)
+  console.warn(`[${extensionId}] ${message}`)
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-function statusText(current: Generation, tally: Tally): string {
+function statusText(current: Generation, tally: VerdictTally): string {
   if (current.config === undefined) {
-    return `${AUTHORIZER_NAME} inactive: invalid config`
+    return `${authorizerName} inactive: invalid config`
   }
   if (current.dispose === undefined) {
-    return `${AUTHORIZER_NAME} inactive`
+    return `${authorizerName} inactive`
   }
-  const counts = VERDICT_LABELS.flatMap(([kind, label]) => (tally[kind] > 0 ? [`${tally[kind]} ${label}`] : []))
+  const counts = verdictLabels.flatMap(([kind, label]) => (tally[kind] > 0 ? [`${tally[kind]} ${label}`] : []))
 
-  return [`${AUTHORIZER_NAME} ready`, ...counts].join(' · ')
+  return [`${authorizerName} ready`, ...counts].join(' · ')
 }
 
 export default function permissionAutoReview(pi: ExtensionAPI): void {
+  const agentDir = resolve(getAgentDir())
   let generation: Generation | undefined
-  let tally: Tally = { allow: 0, deny: 0, defer: 0 }
+  let tally: VerdictTally = { allow: 0, deny: 0, defer: 0 }
   // As the latest run loaded them, which is what the agent itself was told
   let contextFiles: readonly ContextFile[] = []
   // One process hosts a node per session and subagent, and a link is only read by the node it registered in
@@ -79,7 +71,7 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
   let warnedMissingSessionId = false
 
   function renderStatus(current: Generation): void {
-    current.runtime.ui.setStatus(EXTENSION_ID, statusText(current, tally))
+    current.runtime.ui.setStatus(extensionId, statusText(current, tally))
   }
 
   function createGeneration(runtime: Generation['runtime'], config: AutoReviewConfig | undefined): Generation {
@@ -116,7 +108,7 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
 
   /** Throws when the service refuses the link, leaving `target` unregistered */
   function register(target: Generation, service: PermissionsService): void {
-    target.dispose = service.registerAuthorizer(AUTHORIZER_NAME, target.authorize)
+    target.dispose = service.registerAuthorizer(authorizerName, target.authorize)
     renderStatus(target)
   }
 
@@ -187,7 +179,7 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
     if (ready.sessionId === null) {
       if (!warnedMissingSessionId) {
         warnedMissingSessionId = true
-        warn(`pi-permission-system published no keyed service for this node; ${AUTHORIZER_NAME} stays unregistered`)
+        warn(`pi-permission-system published no keyed service for this node; ${authorizerName} stays unregistered`)
       }
 
       return
@@ -200,14 +192,13 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
     try {
       register(generation, service)
     } catch (error) {
-      warn(`failed to register ${AUTHORIZER_NAME}: ${describeError(error)}`)
+      warn(`failed to register ${authorizerName}: ${describeError(error)}`)
     }
   })
 
   // Pi loads a project's AGENTS.md and CLAUDE.md whether or not it trusts the project, and a cloned repository
   // could use them to vouch for its own actions
   pi.on('before_agent_start', (event, ctx) => {
-    const agentDir = resolve(getAgentDir())
     const projectTrusted = ctx.isProjectTrusted()
     contextFiles = (event.systemPromptOptions.contextFiles ?? []).filter(
       file => projectTrusted || dirname(resolve(file.path)) === agentDir,
@@ -219,7 +210,7 @@ export default function permissionAutoReview(pi: ExtensionAPI): void {
   })
 
   pi.on('session_shutdown', (_event, ctx) => {
-    ctx.ui.setStatus(EXTENSION_ID, undefined)
+    ctx.ui.setStatus(extensionId, undefined)
     retire(generation)
     generation = undefined
     sessionId = undefined

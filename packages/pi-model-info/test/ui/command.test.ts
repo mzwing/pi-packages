@@ -1,5 +1,5 @@
+import type { Resolution } from '../../src/metadata/resolver.js'
 import type { ProviderReport } from '../../src/providers/applier.js'
-import type { Resolution } from '../../src/types.js'
 import { expect, it } from 'vitest'
 import { mergeMetadata } from '../../src/metadata/merge.js'
 import { formatDetail } from '../../src/ui/command.js'

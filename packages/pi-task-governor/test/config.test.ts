@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildJsonSchema, configPaths, DEFAULT_CONFIG, loadConfig } from '../src/config.js'
+import { buildJsonSchema, configPaths, defaultConfig, loadConfig } from '../src/config.js'
 import { useWorkspace, writeJson } from './helpers.js'
 
 describe('config', () => {
@@ -13,9 +13,9 @@ describe('config', () => {
 
     expect(loadConfig(workspace.repo, true)).toEqual({
       config: {
-        ...DEFAULT_CONFIG,
+        ...defaultConfig,
         maxExecutors: 2,
-        roles: { ...DEFAULT_CONFIG.roles, developer: { model: 'openai/gpt', maxTurns: 50, thinking: 'high' } },
+        roles: { ...defaultConfig.roles, developer: { model: 'openai/gpt', maxTurns: 50, thinking: 'high' } },
         env: { provider: 'auto', setup: ['pnpm install'] },
       },
       issues: [],
@@ -28,7 +28,7 @@ describe('config', () => {
 
     const { config, issues } = loadConfig(workspace.repo, true)
 
-    expect(config).toEqual(DEFAULT_CONFIG)
+    expect(config).toEqual(defaultConfig)
     expect(issues).toEqual([expect.stringContaining('maxExecutors')])
   })
 

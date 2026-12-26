@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { spawnSession } from '@mzwing/pi-session-hub/api'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { defaultConfig } from '../../src/config.js'
 import { createScheduler } from '../../src/tasks/scheduler.js'
 import { initStore, readState, storeDirectory, updateState } from '../../src/tasks/store.js'
 import {
@@ -18,7 +18,7 @@ import {
 } from '../../src/tasks/task.js'
 import { environmentPath } from '../../src/workspace/env.js'
 import { bookmarkCommit, changedFiles, saveWorkingCopy } from '../../src/workspace/vcs.js'
-import { DEAD_PID, PARSER_SPEC, signedOff, useWorkspace } from '../helpers.js'
+import { deadPid, parserSpec, signedOff, useWorkspace } from '../helpers.js'
 import { jj } from '../jj.js'
 
 const exits: (() => void)[] = []
@@ -47,11 +47,11 @@ describe('scheduler', () => {
 
   function setUp(config: Partial<GovernorConfig> = {}, tasks = 1) {
     const store = storeDirectory(workspace.repo)
-    initStore(store, { ...DEFAULT_CONFIG, ...config })
+    initStore(store, { ...defaultConfig, ...config })
     updateState(store, state => {
       state.lease = { sessionId: 'boss', pid: process.pid }
       for (let index = 0; index < tasks; index += 1) {
-        declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
+        declareRoot(state, parserSpec, 'main', [], 'boss', 1)
       }
     })
     const notify = vi.fn<(message: string, wake: boolean) => void>()
@@ -103,8 +103,8 @@ describe('scheduler', () => {
   it('starts a task only once the tasks it waits for are merged', async () => {
     const { store, scheduler } = setUp({}, 0)
     updateState(store, state => {
-      declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
-      declareRoot(state, PARSER_SPEC, 'main', ['T1'], 'boss', 1)
+      declareRoot(state, parserSpec, 'main', [], 'boss', 1)
+      declareRoot(state, parserSpec, 'main', ['T1'], 'boss', 1)
     })
 
     scheduler.tick()
@@ -119,7 +119,7 @@ describe('scheduler', () => {
 
   it('relaunches an executor that exits early in a fresh session each time, until the task stalls', async () => {
     const { store, scheduler, notify } = setUp()
-    nextPid = DEAD_PID
+    nextPid = deadPid
 
     scheduler.tick()
     for (let restart = 0; restart < 3; restart += 1) {
@@ -205,7 +205,7 @@ describe('scheduler', () => {
       claimRoot(
         state,
         'T1',
-        { sessionId: 'executor-1', pid: DEAD_PID, workspace: { name: 'task-T1', path: workspace.root }, sessions: 0 },
+        { sessionId: 'executor-1', pid: deadPid, workspace: { name: 'task-T1', path: workspace.root }, sessions: 0 },
         2,
       )
       beginReview(state, 'T1', 'executor-1', 'c1', 3)
@@ -214,10 +214,9 @@ describe('scheduler', () => {
     scheduler.tick()
     await vi.waitFor(() => expect(spawnSession).toHaveBeenCalledOnce())
 
-    expect(readState(store).tasks['T1']).toMatchObject({ state: 'claimed', claim: { sessions: 1 } })
-    expect(readState(store).tasks['T1']?.log.map(entry => entry.event)).toContain(
-      'reopened: its executor stopped during the review',
-    )
+    const task = readState(store).tasks['T1']
+    expect(task).toMatchObject({ state: 'claimed', claim: { sessions: 1 } })
+    expect(task?.claim?.sessionId).not.toBe('executor-1')
   })
 
   it('asks the coordinator once to sign off a task that passed its review, and relaunches nothing for it', async () => {
@@ -248,7 +247,7 @@ describe('scheduler', () => {
     jj(workspace.repo, 'bookmark', 'set', 'main', '-r', signedCommit!)
     updateState(store, state => {
       completeMerge(state, merged, signedCommit!, base.commit!, 5)
-      declareRoot(state, PARSER_SPEC, 'main', [reviewed], 'boss', 6)
+      declareRoot(state, parserSpec, 'main', [reviewed], 'boss', 6)
     })
 
     scheduler.tick()
@@ -265,6 +264,57 @@ describe('scheduler', () => {
     expect(request).toContain(
       `These tasks wait for ${reviewed} and start as soon as it merges, on briefs written before it ran:\n- T4: Fix the parser`,
     )
+  })
+
+  it('omits oversized diffs from the sign-off request and points to jj diff instead', async () => {
+    const { scheduler, notify } = setUp({}, 0)
+    const manyLines = await signedOff(workspace, 'big.txt', `${'line\n'.repeat(305)}`)
+    const wideLine = await signedOff(workspace, 'wide.txt', `${'x'.repeat(40_000)}\n`)
+
+    scheduler.tick()
+    await vi.waitFor(() =>
+      expect(notify.mock.calls.filter(([message]) => message.includes('passed its review'))).toHaveLength(2),
+    )
+
+    const [linesRequest] = notify.mock.calls.find(([message]) => message.startsWith(`${manyLines} passed its review`))!
+    const [bytesRequest] = notify.mock.calls.find(([message]) => message.startsWith(`${wideLine} passed its review`))!
+    expect(linesRequest).toContain('The diff exceeds 300 lines; read it with `jj diff --from ')
+    expect(bytesRequest).toContain('The diff exceeds 32768 bytes; read it with `jj diff --from ')
+  })
+
+  it('respects maxExecutors when relaunching stopped or handed-off executors', async () => {
+    const { store, scheduler } = setUp({ maxExecutors: 1 }, 2)
+    updateState(store, state => {
+      claimRoot(
+        state,
+        'T1',
+        {
+          sessionId: 'executor-1',
+          pid: process.pid,
+          workspace: { name: 'task-T1', path: workspace.root },
+          sessions: 1,
+        },
+        2,
+      )
+      claimRoot(
+        state,
+        'T2',
+        {
+          sessionId: 'executor-2',
+          pid: undefined,
+          workspace: { name: 'task-T2', path: workspace.root },
+          sessions: 1,
+          handoff: true,
+        },
+        2,
+      )
+    })
+
+    scheduler.tick()
+    await vi.waitFor(() => expect(readState(store).tasks['T1']?.claim?.pid).toBe(process.pid))
+
+    expect(spawnSession).not.toHaveBeenCalled()
+    expect(readState(store).tasks['T2']?.claim?.handoff).toBe(true)
   })
 
   it('merges the commit of a task the coordinator approved, with the message it gave, then removes its workspace', async () => {
@@ -347,6 +397,52 @@ describe('scheduler', () => {
     expect([task?.state, task?.approval]).toEqual(['approving', undefined])
   })
 
+  it('isolates persistent sign-off failures with backoff so unrelated tasks still launch', async () => {
+    const { store, scheduler, notify, changed } = setUp({}, 0)
+    const broken = await signedOff(workspace, 'a.txt', 'a\n')
+    updateState(store, state => {
+      state.tasks[broken]!.signedCommit = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
+      declareRoot(state, parserSpec, 'main', [], 'boss', 5)
+    })
+    let now = 10_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      scheduler.tick()
+      await vi.waitFor(() => expect(spawnSession).toHaveBeenCalledOnce())
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining(`Requesting sign-off for ${broken} failed`), false)
+      expect(changed).toHaveBeenCalledTimes(1)
+
+      // Immediate tick respects backoff without retrying the broken sign-off
+      notify.mockClear()
+      scheduler.tick()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2))
+      expect(notify).not.toHaveBeenCalled()
+
+      // Second attempt fails after 1s, third fails after 2s and stops retrying
+      now += 1_000
+      scheduler.tick()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(3))
+      expect(notify).toHaveBeenCalledWith(expect.stringContaining(`Requesting sign-off for ${broken} failed`), false)
+
+      notify.mockClear()
+      now += 2_000
+      scheduler.tick()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(4))
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining(`Requesting sign-off for ${broken} failed after 3 attempts`),
+        true,
+      )
+
+      notify.mockClear()
+      now += 60_000
+      scheduler.tick()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(5))
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('reports a cleanup that fails and goes on scheduling', async () => {
     const { store, scheduler, notify } = setUp({}, 2)
     const stray = join(workspace.root, 'stray')
@@ -355,7 +451,7 @@ describe('scheduler', () => {
       claimRoot(
         state,
         'T1',
-        { sessionId: 'executor-1', pid: DEAD_PID, workspace: { name: 'task-T1', path: stray }, sessions: 0 },
+        { sessionId: 'executor-1', pid: deadPid, workspace: { name: 'task-T1', path: stray }, sessions: 0 },
         2,
       )
       cancelTask(state, 'T1', 'boss', 'not needed', 3)
@@ -388,8 +484,8 @@ describe('scheduler', () => {
     updateState(store, state => {
       state.paused = true
       state.tasks['T1']!.state = 'done'
-      state.tasks['T1']!.claim!.pid = DEAD_PID
-      declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 3)
+      state.tasks['T1']!.claim!.pid = deadPid
+      declareRoot(state, parserSpec, 'main', [], 'boss', 3)
     })
 
     scheduler.tick()

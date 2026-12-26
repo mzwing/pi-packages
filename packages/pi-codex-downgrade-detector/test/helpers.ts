@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, vi } from 'vitest'
 import codexDowngradeDetector from '../src/index.js'
 
-const PLAIN_THEME: Pick<Theme, 'fg'> = { fg: (_color, text) => text }
+const plainTheme: Pick<Theme, 'fg'> = { fg: (_color, text) => text }
 
 /** A throwaway project and agent dir, with `PI_CODING_AGENT_DIR` pointed at the latter */
 export function useWorkspace(): { cwd: string } {
@@ -62,7 +62,7 @@ export function createHarness(cwd: string, registry: ModelRegistry): Harness {
       setStatus: (_key: string, text: string | undefined) => ui.statuses.push(text),
       setWidget: (_key: string, content: string[] | undefined) => ui.widgets.push(content),
       notify: (message: string, type?: string) => ui.notifications.push({ message, type }),
-      theme: PLAIN_THEME,
+      theme: plainTheme,
     },
     cwd,
     modelRegistry: registry,

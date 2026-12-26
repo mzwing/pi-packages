@@ -5,6 +5,22 @@ import sessionHub from '../src/index.js'
 
 type Handler = (event: unknown, context: unknown) => unknown
 
+export const invalidSessionIds = [
+  '',
+  '.',
+  '..',
+  '.hidden',
+  '../escape',
+  'a/b',
+  'a\\b',
+  'a\0b',
+  'a:stream',
+  'a\nb',
+  'a ',
+  'NUL',
+  'con.json',
+] as const
+
 /** A throwaway agent dir under /tmp, since the Unix sockets inside it need a short path */
 export function useAgentDir(): { root: string } {
   const state = { root: '' }
@@ -24,6 +40,7 @@ export interface SessionOptions {
   id: string
   mode?: string
   entries?: SessionEntry[]
+  leafId?: string | null
 }
 
 export function sessionContext(options: SessionOptions): Record<string, unknown> {
@@ -34,6 +51,7 @@ export function sessionContext(options: SessionOptions): Record<string, unknown>
       getSessionId: () => options.id,
       getSessionFile: () => `/sessions/${options.id}.jsonl`,
       getSessionName: () => undefined,
+      getLeafId: () => (options.leafId === undefined ? (options.entries?.at(-1)?.id ?? null) : options.leafId),
       getEntries: () => options.entries ?? [],
     },
   }

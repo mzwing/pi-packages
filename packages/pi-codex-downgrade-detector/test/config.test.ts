@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildJsonSchema, configPaths, DEFAULT_CONFIG, loadConfig } from '../src/config.js'
+import { buildJsonSchema, configPaths, defaultConfig, loadConfig } from '../src/config.js'
 import { useWorkspace, writeFile } from './helpers.js'
 
 describe('loadConfig', () => {
@@ -20,7 +20,7 @@ describe('loadConfig', () => {
     writeFile(paths.project, { notifyy: true })
 
     const { config, issues } = loadConfig(workspace.cwd)
-    expect(config).toEqual(DEFAULT_CONFIG)
+    expect(config).toEqual(defaultConfig)
     expect(issues).toEqual([expect.stringContaining(paths.project)])
   })
 })

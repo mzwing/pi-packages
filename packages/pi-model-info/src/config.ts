@@ -1,27 +1,76 @@
-import type { AffixRule, ModelCompat, ModelGate, ResolvedConfig, ResolvedProvider } from './types.js'
+import type { SourceId } from './catalog/sources.js'
+import type { MetadataOverride, ModelCompat } from './metadata/merge.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
+// Node's `--experimental-strip-types` needs the `.ts` extension when `scripts/generate-schema.ts` imports this module
+import { describeError, extensionId } from './util.ts'
 
-export const EXTENSION_ID = 'pi-model-info'
-const CONFIG_SCHEMA_URL =
+export interface AffixRule {
+  /** Referenced by per-model gating */
+  id: string
+  kind: 'prefix' | 'suffix'
+  /** The literal affix, separator included: `-free`, `:free` */
+  value: string
+  enabled?: boolean | undefined
+  /** Applied only when this rule was actually used for the match */
+  override?: MetadataOverride | undefined
+}
+
+export interface ModelGate {
+  /** Unset means every rule, `[]` none, `['id']` only those */
+  prefixes?: string[] | undefined
+  suffixes?: string[] | undefined
+  /** `provider/model` or a bare id, tried before anything else */
+  alias?: string | undefined
+  override?: MetadataOverride | undefined
+  skip?: boolean | undefined
+}
+
+export interface ResolvedProvider {
+  id: string
+  catalogProvider: string | undefined
+  costMultiplier: number
+  costPolicy: 'catalog' | 'zero' | 'keep'
+  contextWindowPolicy: 'catalog' | 'min' | 'keep'
+  capabilityPolicy: 'catalog' | 'widen' | 'keep'
+  useCatalogName: boolean
+  mapThinkingLevels: boolean
+  allowDynamic: boolean
+  models: Map<string, ModelGate>
+}
+
+/** The config with its sugar folded in, defaults materialised, and rules ordered */
+export interface ResolvedConfig {
+  providers: Map<string, ResolvedProvider>
+  /** Longest `value` first, then config order, built-ins last */
+  prefixRules: AffixRule[]
+  suffixRules: AffixRule[]
+  /** In priority order */
+  sources: SourceId[]
+  network: { enabled: boolean; timeoutMs: number; maxBytes: number }
+  cache: { ttlMs: number; dir: string | undefined }
+  applyOnIdleOnly: boolean
+}
+
+const configSchemaUrl =
   'https://raw.githubusercontent.com/mzwing/pi-packages/master/packages/pi-model-info/schemas/config.schema.json'
 
-const FREE_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+const freeCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
 /** Suffix variants every relay uses; each can be disabled with `enabled: false` */
-const BUILTIN_RULES: AffixRule[] = [
-  { id: 'free-dash', kind: 'suffix', value: '-free', override: { cost: FREE_COST } },
-  { id: 'free-colon', kind: 'suffix', value: ':free', override: { cost: FREE_COST } },
+const builtinRules: AffixRule[] = [
+  { id: 'free-dash', kind: 'suffix', value: '-free', override: { cost: freeCost } },
+  { id: 'free-colon', kind: 'suffix', value: ':free', override: { cost: freeCost } },
 ]
 
 const nonBlankSchema = v.pipe(v.string(), v.trim(), v.minLength(1))
 const nonNegativeSchema = v.pipe(v.number(), v.minValue(0))
 const positiveIntegerSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(1))
 
-// Spelled out rather than derived from THINKING_LEVELS, so the inferred type is the exact map shape
+// Spelled out so the inferred type is the exact map shape
 const thinkingValue = v.optional(v.nullable(v.string()))
 const thinkingLevelMapSchema = v.strictObject({
   off: thinkingValue,
@@ -138,11 +187,6 @@ export interface LoadedConfig {
   issues: string[]
 }
 
-// Not imported from util.ts: scripts/generate-schema.ts runs this file under Node, which cannot resolve `.js` imports of sources
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function readScope(path: string, issues: string[]): v.InferOutput<typeof fileSchema> | undefined {
   let source: string
   try {
@@ -220,7 +264,7 @@ function resolve(config: v.InferOutput<typeof fileSchema>, issue: (message: stri
     provider.models.set(modelId, { ...provider.models.get(modelId), ...gate })
   }
 
-  const declared = [...(config.rules ?? []), ...(config.builtinRules === false ? [] : BUILTIN_RULES)]
+  const declared = [...(config.rules ?? []), ...(config.builtinRules === false ? [] : builtinRules)]
   const ruleIds = new Set(declared.map(rule => rule.id))
   for (const provider of providers.values()) {
     for (const [modelId, gate] of provider.models) {
@@ -259,8 +303,8 @@ function resolve(config: v.InferOutput<typeof fileSchema>, issue: (message: stri
 }
 
 export function loadConfig(cwd: string): LoadedConfig {
-  const globalPath = join(getAgentDir(), 'extensions', EXTENSION_ID, 'config.json')
-  const projectPath = join(cwd, '.pi', 'extensions', EXTENSION_ID, 'config.json')
+  const globalPath = join(getAgentDir(), 'extensions', extensionId, 'config.json')
+  const projectPath = join(cwd, '.pi', 'extensions', extensionId, 'config.json')
   const issues: string[] = []
   const global = readScope(globalPath, issues)
   const project = readScope(projectPath, issues)
@@ -280,5 +324,5 @@ export function buildJsonSchema(): Record<string, unknown> {
     overrideSchema: ({ valibotSchema }) => (valibotSchema.type === 'custom' ? {} : undefined),
   })
 
-  return { $schema, $id: CONFIG_SCHEMA_URL, ...schema }
+  return { $schema, $id: configSchemaUrl, ...schema }
 }

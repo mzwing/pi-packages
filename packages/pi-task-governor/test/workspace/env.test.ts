@@ -8,6 +8,7 @@ import {
   prepareEnvironment,
   saveEnvironment,
 } from '../../src/workspace/env.js'
+import { runProcess } from '../../src/workspace/process.js'
 import { useWorkspace } from '../helpers.js'
 
 describe('task environment', () => {
@@ -72,5 +73,13 @@ describe('task environment', () => {
     await expect(prepareEnvironment(directory, 'none', ['echo "lockfile is stale" >&2; exit 1'])).rejects.toThrow(
       'Setup command `echo "lockfile is stale" >&2; exit 1` failed: lockfile is stale',
     )
+  })
+
+  it('kills a timed-out subprocess and descendants holding stdio open', async () => {
+    const startedAt = Date.now()
+    const result = await runProcess('sh', ['-c', 'sleep 30 & wait'], { timeoutMs: 200 })
+
+    expect(result.timedOut).toBe(true)
+    expect(Date.now() - startedAt).toBeLessThan(5_000)
   })
 })

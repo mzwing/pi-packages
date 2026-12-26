@@ -1,7 +1,7 @@
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import { serializeUnknown } from '../text.js'
 
-const TRUSTED_USER_INTERACTION_TOOLS = new Set(['ask_user_question', 'plan_mode_question'])
+const trustedUserInteractionTools = new Set(['ask_user_question', 'plan_mode_question'])
 
 /** The entry type or message role a summary or an extension's message came as */
 type NoteLabel = 'compaction' | 'compactionSummary' | 'branch_summary' | 'branchSummary' | 'custom'
@@ -103,7 +103,7 @@ function userAnswers(message: MessageLike, interactionCalls: ReadonlyMap<string,
   if (
     typeof toolName !== 'string' ||
     typeof toolCallId !== 'string' ||
-    !TRUSTED_USER_INTERACTION_TOOLS.has(toolName) ||
+    !trustedUserInteractionTools.has(toolName) ||
     interactionCalls.get(toolCallId) !== toolName ||
     message.isError !== false ||
     details === null ||
@@ -155,7 +155,7 @@ function eventsFromMessage(message: MessageLike, index: number, interactionCalls
               : typeof block.toolName === 'string'
                 ? block.toolName
                 : 'unknown'
-          if (id !== undefined && TRUSTED_USER_INTERACTION_TOOLS.has(name)) {
+          if (id !== undefined && trustedUserInteractionTools.has(name)) {
             interactionCalls.set(id, name)
           }
 
@@ -223,13 +223,22 @@ export function findToolCallInput(entries: SessionEntry[], toolCallId: string | 
   if (toolCallId === undefined) {
     return undefined
   }
-  const inputs = entries.flatMap(entry => {
-    const message: MessageLike = entry.type === 'message' ? entry.message : {}
+  for (let entryIndex = entries.length - 1; entryIndex >= 0; entryIndex -= 1) {
+    const entry = entries[entryIndex]
+    if (entry?.type !== 'message') {
+      continue
+    }
+    const message: MessageLike = entry.message
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+      continue
+    }
+    for (let blockIndex = message.content.length - 1; blockIndex >= 0; blockIndex -= 1) {
+      const block = message.content[blockIndex] as ContentBlock
+      if (block.type === 'toolCall' && block.id === toolCallId) {
+        return block.arguments
+      }
+    }
+  }
 
-    return (message.role === 'assistant' && Array.isArray(message.content) ? message.content : []).flatMap(
-      (block: ContentBlock) => (block.type === 'toolCall' && block.id === toolCallId ? [block.arguments] : []),
-    )
-  })
-
-  return inputs.at(-1)
+  return undefined
 }

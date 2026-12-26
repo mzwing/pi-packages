@@ -1,16 +1,14 @@
 import type { Runtime } from '../sessions/runtime.js'
 import type { CheckEvidence, Criterion } from '../tasks/task.js'
 import type { Workspace } from './vcs.js'
-import { execFile } from 'node:child_process'
 import process from 'node:process'
-import { promisify } from 'node:util'
 import { shimDirectory } from '../sessions/guard.js'
 import { applyChanges } from './env.js'
+import { runProcess } from './process.js'
 import { isClean, restoreWorkingCopy } from './vcs.js'
 
-const execFileAsync = promisify(execFile)
-const CHECK_TIMEOUT_MS = 30 * 60_000
-const OUTPUT_TAIL = 4_000
+const checkTimeoutMs = 30 * 60_000
+const outputTailLength = 4_000
 
 /**
  * Runs a criterion's check in the workspace, inside the task's environment and behind the git, jj and pi shims. A
@@ -28,16 +26,17 @@ export async function runCheck(
   let exitCode = 0
   let output: string
   try {
-    const result = await execFileAsync('sh', ['-c', command], {
+    const result = await runProcess('sh', ['-c', command], {
       cwd: workspace.path,
       env,
-      timeout: CHECK_TIMEOUT_MS,
-      maxBuffer: 64 * 1024 * 1024,
+      timeoutMs: checkTimeoutMs,
+      maxBufferBytes: 64 * 1024 * 1024,
     })
-    output = `${result.stdout}${result.stderr}`
+    exitCode = result.timedOut ? 1 : (result.exitCode ?? 1)
+    output = `${result.stdout}${result.stderr}${result.timedOut ? '\n[pi-task-governor] The check timed out.' : ''}`
   } catch (error) {
-    const failure = error as { code?: number | string; stdout?: string; stderr?: string; message: string }
-    exitCode = typeof failure.code === 'number' ? failure.code : 1
+    const failure = error as { stdout?: string; stderr?: string; message: string }
+    exitCode = 1
     output = `${failure.stdout ?? ''}${failure.stderr ?? ''}${failure.stdout === undefined ? failure.message : ''}`
   }
   if (!(await isClean(workspace))) {
@@ -46,7 +45,7 @@ export async function runCheck(
     output += '\n[pi-task-governor] The check changed tracked files; they were restored and the check counts as failed.'
   }
 
-  return { kind: 'check', command, exitCode, output: output.slice(-OUTPUT_TAIL), commit }
+  return { kind: 'check', command, exitCode, output: output.slice(-outputTailLength), commit }
 }
 
 /** Every check of a task on its current head, for re-checking a head that a rebase changed */

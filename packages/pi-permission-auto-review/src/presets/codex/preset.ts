@@ -2,18 +2,18 @@ import type { Preset } from '../presets.js'
 import { nextConversation, prepareReview } from '../../reviewer/conversation.js'
 import { findToolCallInput } from '../session.js'
 import { DenialCircuitBreaker } from './circuit-breaker.js'
-import { BUILT_IN_RULES, buildSystemPrompt, POLICY_REVISION } from './policy.js'
+import { builtInRules, buildSystemPrompt, policyRevision } from './policy.js'
 import { buildFollowUpPrompt, buildUserPrompt } from './review-prompt.js'
 import { renderTranscript } from './transcript.js'
 import { parseReviewAssessment } from './verdict.js'
 
 // Verbatim `REJECTION_INSTRUCTIONS` from openai/codex `codex-rs/prompts/src/model_messages/guardian.rs`
-const REJECTION_INSTRUCTIONS =
+const rejectionInstructions =
   'The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input'
 
-export const CODEX_PRESET: Preset = {
-  policyRevision: POLICY_REVISION,
-  builtInRules: BUILT_IN_RULES,
+export const codexPreset: Preset = {
+  policyRevision,
+  builtInRules,
   createLimiter: () => new DenialCircuitBreaker(),
   async review(input, complete) {
     const { config, branch, details } = input
@@ -57,7 +57,7 @@ export const CODEX_PRESET: Preset = {
     // instruction against working around the denial
     return {
       kind: 'deny',
-      reason: `${assessment.rationale} (risk: ${assessment.riskLevel}, user authorization: ${assessment.userAuthorization}). ${REJECTION_INSTRUCTIONS}`,
+      reason: `${assessment.rationale} (risk: ${assessment.riskLevel}, user authorization: ${assessment.userAuthorization}). ${rejectionInstructions}`,
       fields: graded,
       conversation: next,
     }

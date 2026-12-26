@@ -1,11 +1,23 @@
-import type { CatalogEntry, CatalogIndex, NormalizedSource } from '../types.js'
+import type { CatalogEntry, NormalizedSource } from './sources.js'
 import { bareId } from './sources.js'
 
-/** NUL cannot appear in a provider or model id, so the composite key is unambiguous */
-const SCOPE_SEPARATOR = String.fromCharCode(0)
+/** Every bucket is in source-priority order */
+export interface CatalogIndex {
+  /** Provider + NUL + lowercased id */
+  scoped: Map<string, CatalogEntry[]>
+  /** Lowercased verbatim id */
+  exact: Map<string, CatalogEntry[]>
+  /** Lowercased vendor-stripped id */
+  bare: Map<string, CatalogEntry[]>
+  /** Lowercased bare id → vendor, the last tie-break */
+  vendors: Map<string, string>
+}
 
-export function scopedKey(provider: string, id: string): string {
-  return `${provider.toLowerCase()}${SCOPE_SEPARATOR}${id.toLowerCase()}`
+/** NUL cannot appear in a provider or model id, so the composite key is unambiguous */
+const scopeSeparator = String.fromCharCode(0)
+
+export function scopedKey(lowerProvider: string, lowerId: string): string {
+  return `${lowerProvider}${scopeSeparator}${lowerId}`
 }
 
 function push(map: Map<string, CatalogEntry[]>, key: string, entry: CatalogEntry): void {
@@ -28,18 +40,21 @@ export function buildCatalogIndex(sources: NormalizedSource[]): CatalogIndex {
       }
     }
     for (const entry of source.entries) {
-      const short = bareId(entry.sourceId)
+      const lowerId = entry.sourceId.toLowerCase()
+      const lowerShort = bareId(entry.sourceId).toLowerCase()
       if (entry.sourceProvider !== undefined) {
-        push(index.scoped, scopedKey(entry.sourceProvider, entry.sourceId), entry)
-        if (short !== entry.sourceId) {
-          push(index.scoped, scopedKey(entry.sourceProvider, short), entry)
+        const lowerProvider = entry.sourceProvider.toLowerCase()
+        push(index.scoped, scopedKey(lowerProvider, lowerId), entry)
+        if (lowerShort !== lowerId) {
+          push(index.scoped, scopedKey(lowerProvider, lowerShort), entry)
         }
       }
-      push(index.exact, entry.sourceId.toLowerCase(), entry)
-      if (entry.canonicalId !== entry.sourceId) {
-        push(index.exact, entry.canonicalId.toLowerCase(), entry)
+      push(index.exact, lowerId, entry)
+      const lowerCanonical = entry.canonicalId.toLowerCase()
+      if (lowerCanonical !== lowerId) {
+        push(index.exact, lowerCanonical, entry)
       }
-      push(index.bare, short.toLowerCase(), entry)
+      push(index.bare, lowerShort, entry)
     }
   }
 

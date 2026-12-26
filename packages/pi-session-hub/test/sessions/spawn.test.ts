@@ -1,13 +1,17 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
-import { describe, expect, it, vi } from 'vitest'
-import { spawnSession } from '../../src/sessions/spawn.js'
-import { useAgentDir } from '../helpers.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { logPath, spawnSession } from '../../src/sessions/spawn.js'
+import { invalidSessionIds, useAgentDir } from '../helpers.js'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn(() => ({ pid: 4242, on: vi.fn() })) }))
 
 describe('spawnSession', () => {
   useAgentDir()
+
+  beforeEach(() => {
+    vi.mocked(spawn).mockClear()
+  })
 
   it('starts a detached print-mode pi with stdin closed and the prompt behind --', () => {
     spawnSession({
@@ -59,5 +63,11 @@ describe('spawnSession', () => {
       TMPDIR: '/workspace.tmp',
       PI_SUBAGENT_PARENT_SESSION: 'coordinator-1',
     })
+  })
+
+  it.each(invalidSessionIds)('rejects unsafe session id %j', sessionId => {
+    expect(() => logPath(sessionId)).toThrow('Invalid session id')
+    expect(() => spawnSession({ cwd: '/workspace', sessionId, prompt: 'go' })).toThrow('Invalid session id')
+    expect(spawn).not.toHaveBeenCalled()
   })
 })

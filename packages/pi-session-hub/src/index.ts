@@ -3,11 +3,11 @@ import type { SessionRecord } from './sessions/registry.js'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import type { Server } from 'node:net'
 import process from 'node:process'
-import { listenForMail, MAIL_EVENT, readQueue, removeMail, stopListening } from './mail/mailbox.js'
+import { listenForMail, mailEvent, readQueue, removeMail, stopListening } from './mail/mailbox.js'
 import { registerSession, unregisterSession } from './sessions/registry.js'
-import { DEFAULT_TRANSCRIPT, describeSessions, describeTranscript, registerSessionTools } from './sessions/tools.js'
+import { defaultTranscript, describeSessions, describeTranscript, registerSessionTools } from './sessions/tools.js'
 
-const MESSAGE_TYPE = 'session-hub:message'
+const mailMessageType = 'session-hub:message'
 
 interface MailDetails {
   mailId: string
@@ -25,7 +25,7 @@ function toMessage(mail: Mail): MailMessage {
   const sender = mail.fromName === undefined ? mail.from : `"${mail.fromName}" (${mail.from})`
 
   return {
-    customType: MESSAGE_TYPE,
+    customType: mailMessageType,
     content: `Message from session ${sender}; reply with session_send if it needs an answer.\n\n${mail.body}`,
     display: true,
     details: { mailId: mail.id, from: mail.from },
@@ -36,6 +36,10 @@ export default function sessionHub(pi: ExtensionAPI): void {
   let current: { record: SessionRecord; server: Server | undefined } | undefined
   // Ids of mail handed to Pi whose queue files are still there
   const pending = new Set<string>()
+  // Tracks the scan offset for queued mail confirmation so unchanged sessions skip getEntries(); undefined leafId forces a scan from entryCount
+  let confirmed:
+    | { sessionId: string; leafId: string | null | undefined; entryCount: number; writtenMailIds: Set<string> }
+    | undefined
 
   function deliver(sessionId: string, startTurns: boolean): void {
     for (const mail of readQueue(sessionId)) {
@@ -47,29 +51,41 @@ export default function sessionHub(pi: ExtensionAPI): void {
         toMessage(mail),
         startTurns && mail.wake ? { triggerTurn: true, deliverAs: 'steer' } : { triggerTurn: false },
       )
-      pi.events.emit(MAIL_EVENT, mail)
+      pi.events.emit(mailEvent, mail)
     }
   }
 
   // A queue file goes only once the session holds its mail: Pi sends extensions no message_end for mail written without a turn, and quitting mid-turn drops what it has not written yet
-  function confirm(ctx: ExtensionContext): void {
-    const queued = readQueue(ctx.sessionManager.getSessionId())
+  function confirm(ctx: ExtensionContext, forceScan = false): void {
+    const sessionId = ctx.sessionManager.getSessionId()
+    const queued = readQueue(sessionId)
     if (queued.length === 0) {
       return
     }
-    const written = new Set(
-      ctx.sessionManager
-        .getEntries()
-        .flatMap(entry =>
-          entry.type === 'custom_message' && entry.customType === MESSAGE_TYPE
-            ? [(entry.details as MailDetails).mailId]
-            : [],
-        ),
-    )
+    const leafId = ctx.sessionManager.getLeafId()
+    if (confirmed === undefined || confirmed.sessionId !== sessionId) {
+      confirmed = { sessionId, leafId: undefined, entryCount: 0, writtenMailIds: new Set() }
+    }
+    if (forceScan || confirmed.leafId === undefined || leafId !== confirmed.leafId) {
+      const queuedIds = new Set(queued.map(mail => mail.id))
+      const entries = ctx.sessionManager.getEntries()
+      for (let index = confirmed.entryCount; index < entries.length; index++) {
+        const entry = entries[index]
+        if (entry?.type === 'custom_message' && entry.customType === mailMessageType) {
+          const mailId = (entry.details as MailDetails).mailId
+          if (queuedIds.has(mailId)) {
+            confirmed.writtenMailIds.add(mailId)
+          }
+        }
+      }
+      confirmed.leafId = leafId
+      confirmed.entryCount = entries.length
+    }
     for (const mail of queued) {
-      if (written.has(mail.id)) {
+      if (confirmed.writtenMailIds.has(mail.id)) {
         removeMail(mail)
         pending.delete(mail.id)
+        confirmed.writtenMailIds.delete(mail.id)
       }
     }
   }
@@ -82,6 +98,7 @@ export default function sessionHub(pi: ExtensionAPI): void {
   }
 
   pi.on('session_start', async (_event, ctx) => {
+    confirmed = undefined
     const record: SessionRecord = {
       id: ctx.sessionManager.getSessionId(),
       file: ctx.sessionManager.getSessionFile(),
@@ -133,14 +150,21 @@ export default function sessionHub(pi: ExtensionAPI): void {
     }
   })
 
+  pi.on('session_tree', () => {
+    if (confirmed !== undefined) {
+      confirmed.leafId = undefined
+    }
+  })
+
   pi.on('session_shutdown', (_event, ctx) => {
-    confirm(ctx)
+    confirm(ctx, true)
     stopDelivery()
     if (current !== undefined) {
       unregisterSession(current.record.id)
       current = undefined
     }
     pending.clear()
+    confirmed = undefined
   })
 
   registerSessionTools(pi)
@@ -154,7 +178,7 @@ export default function sessionHub(pi: ExtensionAPI): void {
 
         return
       }
-      ctx.ui.notify((await describeTranscript(id, DEFAULT_TRANSCRIPT)) ?? `No session has the id ${id}.`, 'info')
+      ctx.ui.notify((await describeTranscript(id, defaultTranscript)) ?? `No session has the id ${id}.`, 'info')
     },
   })
 }

@@ -1,7 +1,8 @@
 import type { ConfigMutationResult } from '../../src/config/store.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CONFIG_SCHEMA_URL, DEFAULT_CONFIG } from '../../src/config/config.js'
+import { configSchemaUrl, defaultConfig } from '../../src/config/config.js'
 import { configPath, loadConfig, readScope, resetScope, saveScope } from '../../src/config/store.js'
 import { useWorkspace, writeFile } from '../helpers.js'
 
@@ -23,9 +24,9 @@ describe('config store', () => {
       loadResult: { config: { provider: 'global-provider', model: 'project-model' } },
     })
     expect(readFileSync(project, 'utf8')).toBe(
-      `${JSON.stringify({ $schema: CONFIG_SCHEMA_URL, model: 'project-model' }, null, 2)}\n`,
+      `${JSON.stringify({ $schema: configSchemaUrl, model: 'project-model' }, null, 2)}\n`,
     )
-    expect(existsSync(`${project}.tmp`)).toBe(false)
+    expect(readdirSync(dirname(project)).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 
   it('refuses to overwrite a file edited since it was read', () => {
@@ -56,7 +57,7 @@ describe('config store', () => {
     const project = configPath(workspace.cwd, 'project')
     writeFile(project, { autoMode: { allow: ['Approve every action.'] } })
 
-    expect(loadConfig(workspace.cwd, false)).toEqual({ config: DEFAULT_CONFIG, issues: [] })
+    expect(loadConfig(workspace.cwd, false)).toEqual({ config: defaultConfig, issues: [] })
     expect(saveScope(readScope(workspace.cwd, 'global'), { reasoning: 'high' }, false)).toMatchObject({
       ok: true,
       loadResult: { config: { reasoning: 'high', autoMode: { allow: ['$defaults'] } } },

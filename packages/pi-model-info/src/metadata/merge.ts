@@ -1,16 +1,58 @@
-import type {
-  ChatModelConfig,
-  MetadataOverride,
-  ModelCost,
-  ModelInput,
-  Resolution,
-  ResolvedMatch,
-  ResolvedProvider,
-  SnapshotModel,
-  ThinkingLevelMap,
-  ThinkingLevelMapInput,
-} from '../types.js'
+import type { ResolvedProvider } from '../config.js'
+import type { Resolution, ResolvedMatch } from './resolver.js'
+import type { Api, SamplingParamsByThinkingLevel } from '@earendil-works/pi-ai'
+import type { ProviderModelConfig } from '@earendil-works/pi-coding-agent'
 import { compact } from '../util.js'
+
+/** Pi exports only the union, and chat is the one kind this extension completes */
+export type ChatModelConfig = Extract<ProviderModelConfig, { type?: 'chat' }>
+
+export type ModelCost = ChatModelConfig['cost']
+export type ModelCostTier = NonNullable<ModelCost['tiers']>[number]
+export type ModelInput = ChatModelConfig['input']
+export type ModelCompat = ChatModelConfig['compat']
+export type ThinkingLevelMap = NonNullable<ChatModelConfig['thinkingLevelMap']>
+
+/** The subset of `Model<Api>` this extension reads; registry models are assignable to it */
+export interface SnapshotModel {
+  id: string
+  name: string
+  api: Api
+  baseUrl: string
+  reasoning: boolean
+  thinkingLevelMap?: ThinkingLevelMap | undefined
+  input: ModelInput
+  cost: ModelCost
+  contextWindow: number
+  maxTokens: number
+  samplingParams?: Record<string, unknown> | undefined
+  samplingParamsByThinkingLevel?: SamplingParamsByThinkingLevel | undefined
+  headers?: Record<string, string> | undefined
+  compat?: ModelCompat | undefined
+  promptCache?: ChatModelConfig['promptCache'] | undefined
+  inputLimits?: ChatModelConfig['inputLimits'] | undefined
+}
+
+/** Spelled out because `Partial<ModelCost>` drops the `| undefined` a parsed config needs */
+interface PartialModelCost {
+  input?: number | undefined
+  output?: number | undefined
+  cacheRead?: number | undefined
+  cacheWrite?: number | undefined
+  tiers?: ModelCostTier[] | undefined
+}
+
+/** Every field a rule, gate, or catalog entry may contribute, never an identity field */
+export interface MetadataOverride {
+  name?: string | undefined
+  reasoning?: boolean | undefined
+  input?: ModelInput | undefined
+  cost?: PartialModelCost | undefined
+  contextWindow?: number | undefined
+  maxTokens?: number | undefined
+  thinkingLevelMap?: ThinkingLevelMap | undefined
+  compat?: ModelCompat | undefined
+}
 
 export interface MergeInput {
   snapshot: SnapshotModel
@@ -26,7 +68,7 @@ export interface MergeOutput {
   provenance: Map<string, string>
 }
 
-const OVERRIDE_FIELDS = [
+const overrideFields = [
   'name',
   'reasoning',
   'input',
@@ -37,7 +79,7 @@ const OVERRIDE_FIELDS = [
   'compat',
 ] as const
 
-type OverrideField = (typeof OVERRIDE_FIELDS)[number]
+type OverrideField = (typeof overrideFields)[number]
 type CostOverride = NonNullable<MetadataOverride['cost']>
 
 interface Draft {
@@ -47,12 +89,12 @@ interface Draft {
   cost: ModelCost
   contextWindow: number
   maxTokens: number
-  thinkingLevelMap: ThinkingLevelMapInput | undefined
+  thinkingLevelMap: ThinkingLevelMap | undefined
   compat: SnapshotModel['compat']
 }
 
 function isOverrideField(field: string): field is OverrideField {
-  return (OVERRIDE_FIELDS as readonly string[]).includes(field)
+  return (overrideFields as readonly string[]).includes(field)
 }
 
 function mergeCost(base: ModelCost, incoming: CostOverride): ModelCost {
@@ -66,7 +108,7 @@ function mergeCost(base: ModelCost, incoming: CostOverride): ModelCost {
 }
 
 function unionInput(left: ModelInput, right: ModelInput): ModelInput {
-  return [...left, ...right].includes('image') ? ['text', 'image'] : ['text']
+  return left.includes('image') || right.includes('image') ? ['text', 'image'] : ['text']
 }
 
 /** A relay's markup applies to catalog pricing only, never to a rule's explicit `0` */
@@ -140,7 +182,7 @@ function catalogLayer(
 }
 
 function applyLayer(draft: Draft, label: string, layer: MetadataOverride, provenance: Map<string, string>): void {
-  for (const field of OVERRIDE_FIELDS) {
+  for (const field of overrideFields) {
     if (layer[field] !== undefined) {
       provenance.set(field, label)
     }
@@ -159,7 +201,10 @@ function applyLayer(draft: Draft, label: string, layer: MetadataOverride, proven
 }
 
 export function mergeMetadata({ snapshot, provider, resolution, userAuthored }: MergeInput): MergeOutput {
-  const provenance = new Map<string, string>(OVERRIDE_FIELDS.map(field => [field, 'existing']))
+  const provenance = new Map<string, string>()
+  for (const field of overrideFields) {
+    provenance.set(field, 'existing')
+  }
   const draft: Draft = {
     name: snapshot.name,
     reasoning: snapshot.reasoning,

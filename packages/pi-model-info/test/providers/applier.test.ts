@@ -1,12 +1,12 @@
 import type { CatalogSnapshot } from '../../src/catalog/store.js'
-import type { SnapshotModel } from '../../src/types.js'
+import type { SnapshotModel } from '../../src/metadata/merge.js'
 import type { Provider } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ModelRegistry } from '@earendil-works/pi-coding-agent'
 import { describe, expect, it, vi } from 'vitest'
 import { ProviderApplier } from '../../src/providers/applier.js'
 import { makeConfig, makeIndex, makeProvider, makeSnapshot, useWorkspace } from '../helpers.js'
 
-const CATALOG: CatalogSnapshot = {
+const catalog: CatalogSnapshot = {
   index: makeIndex([{ id: 'openai/gpt-5.5', contextWindow: 400_000 }]),
   status: 'ready',
   sources: [],
@@ -16,7 +16,7 @@ describe('a provider completed on read', () => {
   useWorkspace()
 
   /** A dynamic provider nothing else registered for, which the applier therefore wraps */
-  function wrap(models: SnapshotModel[], others?: unknown[], catalog = CATALOG): Provider {
+  function wrap(models: SnapshotModel[], others?: unknown[], snapshot = catalog): Provider {
     const base = {
       id: 'relay',
       getModels: () => models,
@@ -36,7 +36,7 @@ describe('a provider completed on read', () => {
     } as unknown as ExtensionAPI
     const applier = new ProviderApplier(pi)
     applier.capture(registry, makeConfig({ providers: new Map([['relay', makeProvider()]]) }))
-    applier.apply(catalog)
+    applier.apply(snapshot)
 
     return wrapper!
   }

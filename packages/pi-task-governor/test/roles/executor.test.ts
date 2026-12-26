@@ -3,13 +3,13 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { defaultConfig } from '../../src/config.js'
 import { runChild } from '../../src/sessions/children.js'
 import { initStore, readState, storeDirectory, updateState } from '../../src/tasks/store.js'
 import { claimRoot, declareRoot, recordVerdict } from '../../src/tasks/task.js'
 import { saveEnvironment } from '../../src/workspace/env.js'
 import { addWorkspace, bookmarkCommit } from '../../src/workspace/vcs.js'
-import { DEAD_PID, PARSER_SPEC, useWorkspace } from '../helpers.js'
+import { deadPid, parserSpec, useWorkspace } from '../helpers.js'
 import { loadGovernor } from '../pi.js'
 
 vi.mock(import('../../src/sessions/children.js'), async importOriginal => ({
@@ -24,10 +24,10 @@ describe('executor session', () => {
 
   function claimed(pid: number, path = workspace.root): string {
     const store = storeDirectory(workspace.repo)
-    initStore(store, DEFAULT_CONFIG)
+    initStore(store, defaultConfig)
     updateState(store, state => {
       state.lease = { sessionId: 'boss', pid: process.pid }
-      declareRoot(state, PARSER_SPEC, 'main', [], 'boss', 1)
+      declareRoot(state, parserSpec, 'main', [], 'boss', 1)
       claimRoot(state, 'T1', { sessionId: 'executor-1', pid, workspace: { name: 'task-T1', path }, sessions: 0 }, 2)
     })
     saveEnvironment(store, 'T1', { changes: { TASK_FLAG: 'on' } })
@@ -67,7 +67,7 @@ describe('executor session', () => {
   }
 
   it('gives a session started from another pid no role and runs none of its prompts', async () => {
-    const session = executor(claimed(DEAD_PID))
+    const session = executor(claimed(deadPid))
     await session.start()
 
     expect(await session.emit('input', { text: 'do the task', source: 'interactive' })).toEqual([{ action: 'handled' }])
@@ -87,9 +87,9 @@ describe('executor session', () => {
     await session.tool('task_ask', { question: 'Which API version?' })
 
     expect(Object.keys(event.systemPromptOptions.sections)).toEqual(['existing', 'governor_role'])
-    expect(event.systemPromptOptions.sections['governor_role']).toMatch(
-      /^You are the executor of one task in a governed jj repository\.[\s\S]*\nKeep every developer run to one file\.$/,
-    )
+    const rolePrompt = event.systemPromptOptions.sections['governor_role']
+    expect(rolePrompt?.startsWith('You are the executor of one task in a governed jj repository.')).toBe(true)
+    expect(rolePrompt?.endsWith('\nKeep every developer run to one file.')).toBe(true)
     expect(readState(store).tasks['T1']?.claim?.question).toBe('Which API version?')
     expect(readState(store).tasks['T1']?.log.at(-1)?.event).toBe('asked: Which API version?')
     const [mail] = mailToCoordinator()
@@ -108,9 +108,11 @@ describe('executor session', () => {
       systemPromptOptions: { forceSystemPrompt: forced, sections: {} },
     })
 
-    expect((result as { systemPrompt: string }).systemPrompt).toMatch(
-      /^Forced by another extension\.\n\n<governor_role>\nYou are the executor of one task in a governed jj repository\./,
-    )
+    expect(
+      (result as { systemPrompt: string }).systemPrompt.startsWith(
+        'Forced by another extension.\n\n<governor_role>\nYou are the executor of one task in a governed jj repository.',
+      ),
+    ).toBe(true)
   })
 
   it('sends an unfinished run back to work a few times, then lets it end for a fresh session to take over', async () => {

@@ -1,11 +1,11 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 
 /** The response headers Codex itself reads */
-const SERVED_MODEL_HEADERS = ['openai-model', 'x-openai-model']
-const FASTER_MODEL_HEADER = 'x-codex-safety-buffering-faster-model'
-const ROUTING_HEADERS = [
-  ...SERVED_MODEL_HEADERS,
-  FASTER_MODEL_HEADER,
+const servedModelHeaderNames = ['openai-model', 'x-openai-model']
+const fasterModelHeaderName = 'x-codex-safety-buffering-faster-model'
+const routingHeaderNames = [
+  ...servedModelHeaderNames,
+  fasterModelHeaderName,
   'x-codex-safety-buffering-enabled',
   'x-request-id',
 ]
@@ -38,17 +38,36 @@ export interface TurnInput {
 }
 
 function nonBlank(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  const trimmed = value.trim()
+
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function firstNonBlankHeader(byName: ReadonlyMap<string, string>, names: readonly string[]): string | undefined {
+  for (const name of names) {
+    const value = nonBlank(byName.get(name))
+    if (value !== undefined) {
+      return value
+    }
+  }
+
+  return undefined
 }
 
 /** Only providers that build the record from a `Headers` object lowercase the names */
 export function observeHeaders(headers: Record<string, string>): HeaderObservation {
-  const byName = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]))
+  const byName = new Map<string, string>()
+  for (const [name, value] of Object.entries(headers)) {
+    byName.set(name.toLowerCase(), value)
+  }
 
   return {
-    servedModel: SERVED_MODEL_HEADERS.map(name => nonBlank(byName.get(name))).find(value => value !== undefined),
-    fasterFallbackModel: nonBlank(byName.get(FASTER_MODEL_HEADER)),
-    sawRoutingHeaders: ROUTING_HEADERS.some(name => byName.has(name)),
+    servedModel: firstNonBlankHeader(byName, servedModelHeaderNames),
+    fasterFallbackModel: nonBlank(byName.get(fasterModelHeaderName)),
+    sawRoutingHeaders: routingHeaderNames.some(name => byName.has(name)),
   }
 }
 

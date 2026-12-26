@@ -16,7 +16,7 @@ import { askCoordinator } from './executor.js'
 import { developerPrompt, returnToParentPrompt, reviewerPrompt } from './prompts.js'
 
 // Each time a task fails this many reviews in a row, its executor stops to ask the coordinator how to go on
-const FAILED_REVIEWS_BEFORE_ASKING = 3
+const failedReviewsBeforeAsking = 3
 
 interface Work {
   runtime: Runtime
@@ -105,7 +105,7 @@ export function registerWorkTools(pi: ExtensionAPI, host: Host): void {
     defineTool({
       name: 'task_review',
       label: 'Review',
-      description: `Have a fresh reviewer session judge your current task against every acceptance criterion. A pass finishes a subtask, or hands a root task to the coordinator's sign-off before it merges; a failure returns findings to fix, and every ${FAILED_REVIEWS_BEFORE_ASKING} failures in a row ask the coordinator how the task should go on.`,
+      description: `Have a fresh reviewer session judge your current task against every acceptance criterion. A pass finishes a subtask, or hands a root task to the coordinator's sign-off before it merges; a failure returns findings to fix, and every ${failedReviewsBeforeAsking} failures in a row ask the coordinator how the task should go on.`,
       parameters: Type.Object({}),
       defaultActive: false,
       executionMode: 'sequential',
@@ -146,7 +146,7 @@ export function registerWorkTools(pi: ExtensionAPI, host: Host): void {
         if (binding.verdict === 'fail') {
           const task = requireTask(reviewed, focus.id)
           const failures = failedReviewsInARow(task)
-          if (failures % FAILED_REVIEWS_BEFORE_ASKING === 0) {
+          if (failures % failedReviewsBeforeAsking === 0) {
             await askCoordinator(
               runtime,
               `${focus.id} failed its review ${failures} times in a row; how should it go on? task_show ${focus.id} has its reviews.`,

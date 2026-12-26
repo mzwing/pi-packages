@@ -5,6 +5,7 @@ import { parseFastVerdict, parseVerdict } from '../../../src/presets/claude-code
 it('judges the fast pass by its opening tag, and sends a reply that opens any other way on', () => {
   expect(parseFastVerdict(' <block>no\n')).toBe('allow')
   expect(parseFastVerdict('<block>no</block> since the file is local')).toBe('allow')
+  expect(parseFastVerdict('<block>no</block><block>yes</block>')).toBe('unparseable')
   expect(parseFastVerdict('<block>yes</block>')).toBe('block')
   expect(parseFastVerdict('<')).toBe('unparseable')
   expect(parseFastVerdict('Looking at the action: <block>no</block>')).toBe('unparseable')

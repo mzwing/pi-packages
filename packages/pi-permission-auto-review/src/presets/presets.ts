@@ -3,8 +3,8 @@ import type { ReviewConversation } from '../reviewer/conversation.js'
 import type { CallFailure, ModelCall } from '../reviewer/model-call.js'
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import type { PromptPermissionDetails } from '@gotgenes/pi-permission-system'
-import { CLAUDE_CODE_PRESET } from './claude-code/preset.js'
-import { CODEX_PRESET } from './codex/preset.js'
+import { claudeCodePreset } from './claude-code/preset.js'
+import { codexPreset } from './codex/preset.js'
 
 export interface ContextFile {
   path: string
@@ -43,13 +43,13 @@ export interface DenialLimiter {
 
 export interface Preset {
   policyRevision: string
-  /** What `DEFAULTS_ENTRY` stands for in each rule list */
+  /** What `defaultsEntry` stands for in each rule list */
   builtInRules: Readonly<Record<RuleListName, readonly string[]>>
   createLimiter: () => DenialLimiter
   review: (input: ReviewInput, complete: ModelCall) => Promise<ReviewOutcome>
 }
 
-export const PRESETS: Readonly<Record<PresetName, Preset>> = {
-  codex: CODEX_PRESET,
-  'claude-code': CLAUDE_CODE_PRESET,
+export const presets: Readonly<Record<PresetName, Preset>> = {
+  codex: codexPreset,
+  'claude-code': claudeCodePreset,
 }

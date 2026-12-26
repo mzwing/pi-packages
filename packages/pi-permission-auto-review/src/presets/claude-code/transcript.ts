@@ -9,19 +9,19 @@ import { decodeSession } from '../session.js'
 type ToolCall = Extract<SessionEvent, { kind: 'toolCall' }>
 type Note = Extract<SessionEvent, { kind: 'note' }>
 
-const READ_ONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls'])
-const TRANSCRIPT_TOKENS = 20_000
-const LINE_CHARACTERS = { user: 8_000, other: 4_000 }
+const readOnlyTools = new Set(['read', 'grep', 'find', 'ls'])
+const transcriptTokenBudget = 20_000
+const lineMaxCharacters = { user: 8_000, other: 4_000 }
 // agent-core's result for a call an abort cut off
-const ABORTED_RESULT = 'Operation aborted'
-const NOTE_KEYS: Readonly<Record<Note['label'], string>> = {
+const abortedResultText = 'Operation aborted'
+const noteEntryKeys: Readonly<Record<Note['label'], string>> = {
   compaction: 'compaction_summary',
   compactionSummary: 'compaction_summary',
   branch_summary: 'branch_summary',
   branchSummary: 'branch_summary',
   custom: 'custom_message',
 }
-const LINE_KEYS = new Set([
+const reservedLineKeys = new Set([
   'user',
   'user_answer',
   'assistant',
@@ -30,7 +30,7 @@ const LINE_KEYS = new Set([
   'user_bash',
   'omitted',
   'permission_request',
-  ...Object.values(NOTE_KEYS),
+  ...Object.values(noteEntryKeys),
 ])
 
 export interface ClaudeCodeTranscript {
@@ -54,7 +54,7 @@ interface Unit {
 }
 
 function toolKey(name: string): string {
-  return LINE_KEYS.has(name) ? `tool:${name}` : name
+  return reservedLineKeys.has(name) ? `tool:${name}` : name
 }
 
 /** How the transcript refers to a call, stable across the reviews of one conversation */
@@ -110,7 +110,9 @@ export function renderTranscript(
       return { order, text: full, truncated: false }
     }
 
-    return { order, text: render(truncateToFit(serializeUnknown(value), maxCharacters, render)), truncated: true }
+    const { rendered } = truncateToFit(serializeUnknown(value), maxCharacters, render)
+
+    return { order, text: rendered, truncated: true }
   }
 
   const units: Unit[] = []
@@ -127,8 +129,8 @@ export function renderTranscript(
           units.push({
             fromUser: true,
             lines: [
-              ...(proposal === undefined ? [] : [line('assistant', proposal, {}, LINE_CHARACTERS.other)]),
-              line('user', event.text, {}, LINE_CHARACTERS.user),
+              ...(proposal === undefined ? [] : [line('assistant', proposal, {}, lineMaxCharacters.other)]),
+              line('user', event.text, {}, lineMaxCharacters.user),
             ],
           })
         }
@@ -136,16 +138,16 @@ export function renderTranscript(
         break
       case 'interaction':
         if (unseen(event)) {
-          units.push({ fromUser: true, lines: [line('user_answer', event.answers, {}, LINE_CHARACTERS.user)] })
+          units.push({ fromUser: true, lines: [line('user_answer', event.answers, {}, lineMaxCharacters.user)] })
         }
         proposal = undefined
         break
       case 'toolCall':
-        if (!READ_ONLY_TOOLS.has(event.name) && event.id !== undefined) {
+        if (!readOnlyTools.has(event.name) && event.id !== undefined) {
           const unit = unseen(event)
             ? {
                 fromUser: false,
-                lines: [line(toolKey(event.name), event.input, { id: transcriptId(event) }, LINE_CHARACTERS.other)],
+                lines: [line(toolKey(event.name), event.input, { id: transcriptId(event) }, lineMaxCharacters.other)],
               }
             : undefined
           shownCalls.set(event.id, { call: event, unit })
@@ -159,8 +161,8 @@ export function renderTranscript(
         if (shown === undefined || !unseen(event)) {
           break
         }
-        const outcome = !event.isError ? 'ok' : event.text === ABORTED_RESULT ? 'interrupted' : 'error'
-        const outcomeLine = line('outcome', outcome, { id: transcriptId(shown.call) }, LINE_CHARACTERS.other)
+        const outcome = !event.isError ? 'ok' : event.text === abortedResultText ? 'interrupted' : 'error'
+        const outcomeLine = line('outcome', outcome, { id: transcriptId(shown.call) }, lineMaxCharacters.other)
         if (shown.unit === undefined) {
           units.push({ fromUser: false, lines: [outcomeLine] })
         } else {
@@ -170,12 +172,15 @@ export function renderTranscript(
       }
       case 'userBash':
         if (!event.excluded && unseen(event)) {
-          units.push({ fromUser: false, lines: [line('user_bash', event.command, {}, LINE_CHARACTERS.other)] })
+          units.push({ fromUser: false, lines: [line('user_bash', event.command, {}, lineMaxCharacters.other)] })
         }
         break
       case 'note':
         if (unseen(event)) {
-          units.push({ fromUser: false, lines: [line(NOTE_KEYS[event.label], event.text, {}, LINE_CHARACTERS.other)] })
+          units.push({
+            fromUser: false,
+            lines: [line(noteEntryKeys[event.label], event.text, {}, lineMaxCharacters.other)],
+          })
         }
         break
     }
@@ -227,7 +232,7 @@ function selectUnits(units: Unit[]): Set<Unit> {
   let used = 0
   for (const unit of [...forced, ...fromUser.toReversed(), ...units.toReversed()]) {
     const tokens = unit.lines.reduce((sum, entry) => sum + approximateTokens(entry.text), 0)
-    if (selected.has(unit) || (!forced.has(unit) && used + tokens > TRANSCRIPT_TOKENS)) {
+    if (selected.has(unit) || (!forced.has(unit) && used + tokens > transcriptTokenBudget)) {
       continue
     }
     used += tokens

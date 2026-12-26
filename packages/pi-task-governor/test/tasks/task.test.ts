@@ -1,6 +1,6 @@
 import type { Claim, Evidence, Review, State } from '../../src/tasks/task.js'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { defaultConfig } from '../../src/config.js'
 import {
   approve,
   beginReview,
@@ -20,18 +20,18 @@ import {
   sendBack,
   waitsFor,
 } from '../../src/tasks/task.js'
-import { PARSER_SPEC } from '../helpers.js'
+import { parserSpec } from '../helpers.js'
 
-const CLAIM: Claim = { sessionId: 'executor', pid: 1, workspace: { name: 'T1', path: '/ws/T1' }, sessions: 0 }
+const sampleClaim: Claim = { sessionId: 'executor', pid: 1, workspace: { name: 'T1', path: '/ws/T1' }, sessions: 0 }
 
 function state(): State {
-  return emptyState({ ...DEFAULT_CONFIG, globalChecks: [{ statement: 'Lint passes', check: 'pnpm lint' }] })
+  return emptyState({ ...defaultConfig, globalChecks: [{ statement: 'Lint passes', check: 'pnpm lint' }] })
 }
 
 function claimed(): State {
   const current = state()
-  declareRoot(current, PARSER_SPEC, 'main', [], 'coordinator', 1)
-  claimRoot(current, 'T1', { ...CLAIM }, 2)
+  declareRoot(current, parserSpec, 'main', [], 'coordinator', 1)
+  claimRoot(current, 'T1', { ...sampleClaim }, 2)
 
   return current
 }
@@ -59,8 +59,8 @@ function review(overrides: Partial<Review> = {}): Review {
 describe('declaring tasks', () => {
   it('numbers root tasks and appends the global checks to the acceptance criteria', () => {
     const current = state()
-    declareRoot(current, PARSER_SPEC, 'main', [], 'coordinator', 1)
-    const second = declareRoot(current, PARSER_SPEC, 'dev', [], 'coordinator', 1)
+    declareRoot(current, parserSpec, 'main', [], 'coordinator', 1)
+    const second = declareRoot(current, parserSpec, 'dev', [], 'coordinator', 1)
 
     expect(second).toMatchObject({ id: 'T2', state: 'declared', base: { bookmark: 'dev' }, declaredBy: 'coordinator' })
     expect(second.spec.acceptance.map(criterion => criterion.id)).toEqual(['A1', 'A2', 'G1'])
@@ -69,9 +69,9 @@ describe('declaring tasks', () => {
   it('lets only the claiming executor open a subtask, which it works at once', () => {
     const current = claimed()
 
-    expect(() => declareChild(current, 'T1', PARSER_SPEC, 'someone-else', 'c0', 3)).toThrow('Only the executor')
-    const child = declareChild(current, 'T1', PARSER_SPEC, 'executor', 'c0', 3)
-    const grandchild = declareChild(current, 'T1.1', PARSER_SPEC, 'executor', 'c1', 4)
+    expect(() => declareChild(current, 'T1', parserSpec, 'someone-else', 'c0', 3)).toThrow('Only the executor')
+    const child = declareChild(current, 'T1', parserSpec, 'executor', 'c0', 3)
+    const grandchild = declareChild(current, 'T1.1', parserSpec, 'executor', 'c1', 4)
 
     expect(child).toMatchObject({ id: 'T1.1', parentId: 'T1', state: 'claimed', base: { commit: 'c0' } })
     expect(grandchild.id).toBe('T1.1.1')
@@ -80,14 +80,14 @@ describe('declaring tasks', () => {
 
   it('lets a root task wait only for uncancelled root tasks of its bookmark, until they are merged', () => {
     const current = claimed()
-    declareChild(current, 'T1', PARSER_SPEC, 'executor', 'c0', 3)
-    declareRoot(current, PARSER_SPEC, 'dev', [], 'coordinator', 4)
-    cancelTask(current, declareRoot(current, PARSER_SPEC, 'main', [], 'coordinator', 5).id, 'coordinator', 'moot', 6)
-    const waiting = declareRoot(current, PARSER_SPEC, 'main', ['T1'], 'coordinator', 7)
+    declareChild(current, 'T1', parserSpec, 'executor', 'c0', 3)
+    declareRoot(current, parserSpec, 'dev', [], 'coordinator', 4)
+    cancelTask(current, declareRoot(current, parserSpec, 'main', [], 'coordinator', 5).id, 'coordinator', 'moot', 6)
+    const waiting = declareRoot(current, parserSpec, 'main', ['T1'], 'coordinator', 7)
 
-    expect(() => declareRoot(current, PARSER_SPEC, 'main', ['T9'], 'coordinator', 8)).toThrow('There is no task T9.')
+    expect(() => declareRoot(current, parserSpec, 'main', ['T9'], 'coordinator', 8)).toThrow('There is no task T9.')
     for (const other of ['T1.1', 'T2', 'T3']) {
-      expect(() => declareRoot(current, PARSER_SPEC, 'main', [other], 'coordinator', 8)).toThrow(
+      expect(() => declareRoot(current, parserSpec, 'main', [other], 'coordinator', 8)).toThrow(
         `A task can only wait for root tasks that merge into main and are not cancelled; ${other} is not one.`,
       )
     }
@@ -102,7 +102,7 @@ describe('declaring tasks', () => {
 
   it('revises only the parts of a brief it is given, numbering new criteria afresh before the global checks', () => {
     const current = state()
-    const task = declareRoot(current, PARSER_SPEC, 'main', [], 'coordinator', 1)
+    const task = declareRoot(current, parserSpec, 'main', [], 'coordinator', 1)
 
     reviseBrief(current, task, {
       title: 'Fix the lexer',
@@ -112,10 +112,10 @@ describe('declaring tasks', () => {
 
     expect(task.title).toBe('Fix the lexer')
     expect(task.spec).toEqual({
-      problem: PARSER_SPEC.problem,
-      scope: PARSER_SPEC.scope,
+      problem: parserSpec.problem,
+      scope: parserSpec.scope,
       boundary: 'src/lexer only',
-      nonGoals: PARSER_SPEC.nonGoals,
+      nonGoals: parserSpec.nonGoals,
       acceptance: [
         { id: 'A1', statement: 'Lexer tests pass', check: 'pnpm test lexer' },
         { id: 'G1', statement: 'Lint passes', check: 'pnpm lint' },
@@ -127,7 +127,7 @@ describe('declaring tasks', () => {
 describe('reviewing tasks', () => {
   it('keeps a parent out of review while a subtask is open', () => {
     const current = claimed()
-    declareChild(current, 'T1', PARSER_SPEC, 'executor', 'c0', 3)
+    declareChild(current, 'T1', parserSpec, 'executor', 'c0', 3)
 
     expect(() => beginReview(current, 'T1', 'executor', 'c1', 4)).toThrow('open subtasks: T1.1')
     expect(() => beginReview(current, 'T1.1', 'intruder', 'c1', 4)).toThrow('not claimed by this session')
@@ -191,7 +191,7 @@ describe('reviewing tasks', () => {
 
   it('finishes a signed subtask at once, and leaves a signed root task to the coordinator before it merges', () => {
     const current = claimed()
-    declareChild(current, 'T1', PARSER_SPEC, 'executor', 'c0', 3)
+    declareChild(current, 'T1', parserSpec, 'executor', 'c0', 3)
     beginReview(current, 'T1.1', 'executor', 'c1', 4)
     recordVerdict(current, 'T1.1', review())
     beginReview(current, 'T1', 'executor', 'c2', 5)
@@ -255,10 +255,10 @@ describe('reviewing tasks', () => {
 
 it('cancels a task together with its open subtasks and the tasks waiting for it', () => {
   const current = claimed()
-  declareChild(current, 'T1', PARSER_SPEC, 'executor', 'c0', 3)
-  declareChild(current, 'T1.1', PARSER_SPEC, 'executor', 'c0', 3)
-  declareRoot(current, PARSER_SPEC, 'main', ['T1'], 'coordinator', 3)
-  declareRoot(current, PARSER_SPEC, 'main', ['T1', 'T2'], 'coordinator', 3)
+  declareChild(current, 'T1', parserSpec, 'executor', 'c0', 3)
+  declareChild(current, 'T1.1', parserSpec, 'executor', 'c0', 3)
+  declareRoot(current, parserSpec, 'main', ['T1'], 'coordinator', 3)
+  declareRoot(current, parserSpec, 'main', ['T1', 'T2'], 'coordinator', 3)
 
   expect(cancelTask(current, 'T1', 'coordinator', 'not needed', 4).map(task => task.id)).toEqual([
     'T1',
@@ -273,7 +273,7 @@ it('cancels a task together with its open subtasks and the tasks waiting for it'
 
 it('renders a brief and a tree for the sessions that read them', () => {
   const current = claimed()
-  declareChild(current, 'T1', { ...PARSER_SPEC, title: 'Handle CR alone' }, 'executor', 'c0', 3)
+  declareChild(current, 'T1', { ...parserSpec, title: 'Handle CR alone' }, 'executor', 'c0', 3)
 
   expect(renderBrief(current, current.tasks['T1.1']!)).toBe(
     [

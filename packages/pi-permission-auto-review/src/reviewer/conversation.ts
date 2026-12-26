@@ -4,10 +4,10 @@ import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import { calculateContextTokens } from '@earendil-works/pi-coding-agent'
 import { approximateTokens } from '../text.js'
-import { OUTPUT_RESERVE_TOKENS, replyText } from './model-call.js'
+import { outputReserveTokens, replyText } from './model-call.js'
 
 /** Past this a conversation starts over even where the context window holds more, since every review rereads it */
-const MAX_CONVERSATION_TOKENS = 256_000
+const maxConversationTokens = 256_000
 
 /** Where a review's transcript ended: an entry, and the tool call in it the review judged, if any */
 export interface TranscriptCursor {
@@ -64,7 +64,7 @@ export function prepareReview<T>(
   if (conversation !== undefined && entryIndex >= 0) {
     const followUp = render({ cursor: conversation.cursor, entryIndex })
     const tokens = conversation.tokens + approximateTokens(followUp.content)
-    if (tokens + OUTPUT_RESERVE_TOKENS <= Math.min(contextWindow, MAX_CONVERSATION_TOKENS)) {
+    if (tokens + outputReserveTokens <= Math.min(contextWindow, maxConversationTokens)) {
       return {
         request: { ...options, messages: [...conversation.messages, userMessage(followUp.content)], tokens },
         transcript: followUp.transcript,

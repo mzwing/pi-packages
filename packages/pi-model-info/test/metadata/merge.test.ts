@@ -1,10 +1,12 @@
-import type { CatalogEntry, MetadataOverride, ModelGate, ResolvedProvider, SnapshotModel } from '../../src/types.js'
+import type { CatalogEntry } from '../../src/catalog/sources.js'
+import type { ModelGate, ResolvedProvider } from '../../src/config.js'
+import type { MetadataOverride, SnapshotModel } from '../../src/metadata/merge.js'
 import type { EntrySpec } from '../helpers.js'
 import { describe, expect, it } from 'vitest'
 import { mergeMetadata } from '../../src/metadata/merge.js'
 import { entry, makeProvider, makeSnapshot, suffixRule } from '../helpers.js'
 
-const CATALOG_COST = { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 }
+const catalogCost = { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 }
 
 interface MergeCase {
   spec: Partial<EntrySpec>
@@ -36,19 +38,19 @@ describe('cost', () => {
   it('merges a partial override field by field, but replaces tiers wholesale', () => {
     const tiers = [{ input: 10, output: 45, cacheRead: 1, cacheWrite: 0, inputTokensAbove: 272_000 }]
     const { model } = merge({
-      spec: { cost: { ...CATALOG_COST, tiers: [] } },
+      spec: { cost: { ...catalogCost, tiers: [] } },
       gate: { override: { cost: { output: 99, tiers } } },
     })
 
-    expect(model.cost).toEqual({ ...CATALOG_COST, output: 99, tiers })
+    expect(model.cost).toEqual({ ...catalogCost, output: 99, tiers })
   })
 
   it('applies a relay markup to catalog pricing, never to a rule that sets zero', () => {
     const free = { cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
 
-    expect(merge({ spec: { cost: CATALOG_COST }, provider: { costMultiplier: 2 } }).model.cost.input).toBe(10)
+    expect(merge({ spec: { cost: catalogCost }, provider: { costMultiplier: 2 } }).model.cost.input).toBe(10)
     expect(
-      merge({ spec: { cost: CATALOG_COST }, provider: { costMultiplier: 2 }, suffixOverride: free }).model.cost,
+      merge({ spec: { cost: catalogCost }, provider: { costMultiplier: 2 }, suffixOverride: free }).model.cost,
     ).toEqual(free.cost)
   })
 

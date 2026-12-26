@@ -1,11 +1,13 @@
-import type { AffixRule, CatalogIndex, ModelGate, Resolution, ResolvedProvider } from '../../src/types.js'
+import type { CatalogIndex } from '../../src/catalog/catalog-index.js'
+import type { AffixRule, ModelGate, ResolvedProvider } from '../../src/config.js'
+import type { Resolution } from '../../src/metadata/resolver.js'
 import { describe, expect, it } from 'vitest'
 import { resolveModel } from '../../src/metadata/resolver.js'
 import { makeIndex, makeProvider, prefixRule, suffixRule } from '../helpers.js'
 
-const FREE = { cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
-const freeDash = suffixRule('free-dash', '-free', FREE)
-const freeColon = suffixRule('free-colon', ':free', FREE)
+const freeOverride = { cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+const freeDash = suffixRule('free-dash', '-free', freeOverride)
+const freeColon = suffixRule('free-colon', ':free', freeOverride)
 
 function resolve(
   index: CatalogIndex,
@@ -77,8 +79,8 @@ describe('affix stripping', () => {
     const index = makeIndex([{ id: 'x/m' }, { id: 'x/m-free' }])
 
     expect(resolve(index, 'm-free', { suffixes: [freeDash] })).toMatchObject({ suffixRule: undefined })
-    expect(resolve(index, 'm-gratis', { suffixes: [suffixRule('gratis', '-gratis', FREE)] })).toMatchObject({
-      suffixRule: { override: FREE },
+    expect(resolve(index, 'm-gratis', { suffixes: [suffixRule('gratis', '-gratis', freeOverride)] })).toMatchObject({
+      suffixRule: { override: freeOverride },
     })
   })
 

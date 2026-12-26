@@ -1,33 +1,29 @@
 import type { AutoReviewConfig, AutoReviewConfigFile, RuleListName } from './config.js'
 import type { ConfigScope, LoadConfigResult } from './store.js'
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent'
-import { PRESETS } from '../presets/presets.js'
+import { presets } from '../presets/presets.js'
 import {
-  DEFAULT_CONFIG,
-  DEFAULTS_ENTRY,
-  FOLLOW_UP_REVIEW_MODES,
+  defaultConfig,
+  defaultsEntry,
+  followUpReviewModes,
   mergeConfig,
-  PRESET_DEFAULTS,
-  PRESET_NAMES,
-  REASONING_LEVELS,
-  RULE_LISTS,
+  presetDefaults,
+  presetNames,
+  reasoningLevels,
+  ruleLists,
   validateConfigFile,
 } from './config.js'
 import { configPath, loadConfig, readActiveScope, readScope, resetScope, saveScope } from './store.js'
 
-const COMMAND_NAME = 'permission-auto-review'
-const USAGE = `Usage: /${COMMAND_NAME} [show|path|defaults|reset [global|project]|help]`
-const INHERIT = 'Use inherited value'
-const CUSTOM = 'Enter custom value...'
-const EDIT_RULES = 'Edit rules...'
-const VALUE_PREFIX = 'Value: '
-const SAVE = 'Save changes'
-const CANCEL = 'Cancel'
-const WHITESPACE = /\s+/
-const PARAGRAPH_BREAK = /\n\s*\n/
-const HEADING_MARK = /^#+\s*/
-const LABEL_END = /[[:]/
-const MAX_LABEL_LENGTH = 60
+const commandName = 'permission-auto-review'
+const commandUsage = `Usage: /${commandName} [show|path|defaults|reset [global|project]|help]`
+const inheritOption = 'Use inherited value'
+const customOption = 'Enter custom value...'
+const editRulesOption = 'Edit rules...'
+const valuePrefix = 'Value: '
+const saveOption = 'Save changes'
+const cancelOption = 'Cancel'
+const maxLabelLength = 60
 
 type ConfigField = Exclude<keyof AutoReviewConfig, '$schema' | 'autoMode'>
 
@@ -82,18 +78,22 @@ function editString(
     const values = [...new Set([...known(effective, ctx), current])].toSorted((left, right) =>
       left.localeCompare(right),
     )
-    const selected = await ctx.ui.select(title, [INHERIT, ...values.map(value => `${VALUE_PREFIX}${value}`), CUSTOM])
-    if (selected === INHERIT) {
+    const selected = await ctx.ui.select(title, [
+      inheritOption,
+      ...values.map(value => `${valuePrefix}${value}`),
+      customOption,
+    ])
+    if (selected === inheritOption) {
       return withField(draft, field, undefined)
     }
-    if (selected === CUSTOM) {
+    if (selected === customOption) {
       const custom = (await ctx.ui.input(title, current))?.trim()
 
       return custom === undefined || custom === '' ? draft : withField(draft, field, custom)
     }
 
-    return selected?.startsWith(VALUE_PREFIX) === true
-      ? withField(draft, field, selected.slice(VALUE_PREFIX.length))
+    return selected?.startsWith(valuePrefix) === true
+      ? withField(draft, field, selected.slice(valuePrefix.length))
       : draft
   }
 }
@@ -104,8 +104,8 @@ function editChoice<K extends 'preset' | 'reasoning' | 'followUpReviews'>(
   choices: readonly AutoReviewConfig[K][],
 ): Editor {
   return async (ctx, draft) => {
-    const selected = await ctx.ui.select(title, [INHERIT, ...choices])
-    if (selected === INHERIT) {
+    const selected = await ctx.ui.select(title, [inheritOption, ...choices])
+    if (selected === inheritOption) {
       return withField(draft, field, undefined)
     }
     const choice = choices.find(candidate => candidate === selected)
@@ -116,8 +116,8 @@ function editChoice<K extends 'preset' | 'reasoning' | 'followUpReviews'>(
 
 function editInteger(field: 'timeoutMs' | 'maxRetries' | 'attemptTimeoutMs', title: string, prompt: string): Editor {
   return async (ctx, draft, effective) => {
-    const selected = await ctx.ui.select(title, [INHERIT, CUSTOM])
-    if (selected === INHERIT) {
+    const selected = await ctx.ui.select(title, [inheritOption, customOption])
+    if (selected === inheritOption) {
       return withField(draft, field, undefined)
     }
     const input =
@@ -137,10 +137,30 @@ function editInteger(field: 'timeoutMs' | 'maxRetries' | 'attemptTimeoutMs', tit
   }
 }
 
+function splitParagraphs(text: string): string[] {
+  const paragraphs: string[] = []
+  let current: string[] = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') {
+      if (current.length > 0) {
+        paragraphs.push(current.join('\n').trim())
+        current = []
+      }
+    } else {
+      current.push(line)
+    }
+  }
+  if (current.length > 0) {
+    paragraphs.push(current.join('\n').trim())
+  }
+
+  return paragraphs
+}
+
 function editRules(list: RuleListName, title: string): Editor {
   return async (ctx, draft, effective) => {
-    const selected = await ctx.ui.select(title, [EDIT_RULES, INHERIT])
-    if (selected === INHERIT) {
+    const selected = await ctx.ui.select(title, [editRulesOption, inheritOption])
+    if (selected === inheritOption) {
       return withRules(draft, list, undefined)
     }
     // Rules copied from Claude Code span several lines, so a blank line is what separates two of them
@@ -148,18 +168,14 @@ function editRules(list: RuleListName, title: string): Editor {
       selected === undefined
         ? undefined
         : await ctx.ui.editor(
-            `${title}: one rule per paragraph, and ${DEFAULTS_ENTRY} for the built-in ones`,
+            `${title}: one rule per paragraph, and ${defaultsEntry} for the built-in ones`,
             effective.autoMode[list].join('\n\n'),
           )
     if (text === undefined) {
       return draft
     }
-    const rules = text
-      .split(PARAGRAPH_BREAK)
-      .map(rule => rule.trim())
-      .filter(rule => rule !== '')
 
-    return withRules(draft, list, rules)
+    return withRules(draft, list, splitParagraphs(text))
   }
 }
 
@@ -169,11 +185,8 @@ function formatMilliseconds(value: number): string {
 
 /** The lists' rules stay out of the menu and `show`, like any policy text */
 function summarizeRules(rules: readonly string[]): string {
-  const custom = rules.filter(rule => rule !== DEFAULTS_ENTRY).length
-  const parts = [
-    ...(rules.includes(DEFAULTS_ENTRY) ? [DEFAULTS_ENTRY] : []),
-    ...(custom > 0 ? [`${custom} custom`] : []),
-  ]
+  const custom = rules.filter(rule => rule !== defaultsEntry).length
+  const parts = [...(rules.includes(defaultsEntry) ? [defaultsEntry] : []), ...(custom > 0 ? [`${custom} custom`] : [])]
 
   return parts.length > 0 ? parts.join(' + ') : 'none'
 }
@@ -207,16 +220,16 @@ function ruleSetting(list: RuleListName, label: string): Setting {
   }
 }
 
-const PRESET_DEFAULT_VALUES = Object.values(PRESET_DEFAULTS)
+const presetDefaultValues = Object.values(presetDefaults)
 
-const SETTINGS: readonly Setting[] = [
-  fieldSetting('preset', 'Preset', editChoice('preset', 'Configure Preset', PRESET_NAMES)),
+const configSettings: readonly Setting[] = [
+  fieldSetting('preset', 'Preset', editChoice('preset', 'Configure Preset', presetNames)),
   fieldSetting(
     'provider',
     'Provider',
     editString('provider', 'Configure Provider', (_effective, ctx) => [
       ...ctx.modelRegistry.getAll().map(model => model.provider),
-      ...PRESET_DEFAULT_VALUES.map(defaults => defaults.provider),
+      ...presetDefaultValues.map(defaults => defaults.provider),
     ]),
   ),
   fieldSetting(
@@ -228,12 +241,12 @@ const SETTINGS: readonly Setting[] = [
         .filter(model => model.provider === effective.provider)
         .map(model => model.id),
       // A preset's own model, like `codex-auto-review`, may be missing from the registry
-      ...PRESET_DEFAULT_VALUES.filter(defaults => defaults.provider === effective.provider).map(
-        defaults => defaults.model,
-      ),
+      ...presetDefaultValues
+        .filter(defaults => defaults.provider === effective.provider)
+        .map(defaults => defaults.model),
     ]),
   ),
-  fieldSetting('reasoning', 'Reasoning', editChoice('reasoning', 'Configure Reasoning', REASONING_LEVELS)),
+  fieldSetting('reasoning', 'Reasoning', editChoice('reasoning', 'Configure Reasoning', reasoningLevels)),
   fieldSetting(
     'timeoutMs',
     'Timeout',
@@ -250,7 +263,7 @@ const SETTINGS: readonly Setting[] = [
   fieldSetting(
     'followUpReviews',
     'Follow-up reviews',
-    editChoice('followUpReviews', 'Configure Follow-up Reviews', FOLLOW_UP_REVIEW_MODES),
+    editChoice('followUpReviews', 'Configure Follow-up Reviews', followUpReviewModes),
   ),
   ruleSetting('environment', 'Environment'),
   ruleSetting('allow', 'Allow rules'),
@@ -268,9 +281,18 @@ function originOf(layers: Layers, setting: Setting): ConfigScope | 'default' {
 
 /** A built-in rule's name: its first line up to a `[` or `:`, without a Markdown heading mark */
 function ruleLabel(rule: string): string {
-  const label = ((rule.split('\n', 1)[0] ?? '').replace(HEADING_MARK, '').split(LABEL_END, 1)[0] ?? '').trim()
+  const firstLine = rule.split('\n', 1)[0] ?? ''
+  let start = 0
+  while (firstLine[start] === '#') {
+    start += 1
+  }
+  const headingStripped = firstLine.slice(start).trimStart()
+  const bracket = headingStripped.indexOf('[')
+  const colon = headingStripped.indexOf(':')
+  const end = bracket < 0 ? colon : colon < 0 ? bracket : Math.min(bracket, colon)
+  const label = (end < 0 ? headingStripped : headingStripped.slice(0, end)).trim()
 
-  return label.length > MAX_LABEL_LENGTH ? `${label.slice(0, MAX_LABEL_LENGTH - 1)}…` : label
+  return label.length > maxLabelLength ? `${label.slice(0, maxLabelLength - 1)}…` : label
 }
 
 async function chooseScope(ctx: ExtensionCommandContext, title: string): Promise<ConfigScope | undefined> {
@@ -298,7 +320,7 @@ function notifyActivation(
 
 async function openSettingsMenu(ctx: ExtensionCommandContext, controller: AutoReviewCommandController): Promise<void> {
   if (ctx.mode !== 'tui') {
-    ctx.ui.notify(`/${COMMAND_NAME} requires interactive TUI mode.`, 'warning')
+    ctx.ui.notify(`/${commandName} requires interactive TUI mode.`, 'warning')
 
     return
   }
@@ -338,16 +360,20 @@ async function openSettingsMenu(ctx: ExtensionCommandContext, controller: AutoRe
     const layers: Layers =
       scope === 'global' ? { global: draft, project: other.config } : { global: other.config, project: draft }
     const effective = mergeConfig(layers.global, layers.project)
-    const options = SETTINGS.map(setting => {
+    const options = configSettings.map(setting => {
       const state = setting.isSetIn(draft) ? 'override' : 'inherit'
 
       return `${setting.label}: ${setting.format(effective)} (source: ${originOf(layers, setting)}; ${scope}: ${state})`
     })
-    const choice = await ctx.ui.select(`Permission auto-review settings (${scope})`, [...options, SAVE, CANCEL])
-    if (choice === undefined || choice === CANCEL) {
+    const choice = await ctx.ui.select(`Permission auto-review settings (${scope})`, [
+      ...options,
+      saveOption,
+      cancelOption,
+    ])
+    if (choice === undefined || choice === cancelOption) {
       return
     }
-    if (choice === SAVE) {
+    if (choice === saveOption) {
       const saved = saveScope(selected, draft, projectTrusted)
       if (!saved.ok) {
         ctx.ui.notify(saved.message, 'error')
@@ -361,7 +387,7 @@ async function openSettingsMenu(ctx: ExtensionCommandContext, controller: AutoRe
 
       return
     }
-    const setting = SETTINGS[options.indexOf(choice)]
+    const setting = configSettings[options.indexOf(choice)]
     if (setting !== undefined) {
       draft = await setting.edit(ctx, draft, effective)
     }
@@ -382,7 +408,7 @@ function showConfig(ctx: ExtensionCommandContext, active: AutoReviewConfig | und
   }
 
   const layers = { global: global.config, project: project.config }
-  const lines = SETTINGS.map(setting => `${setting.key}=${setting.format(active)} (${originOf(layers, setting)})`)
+  const lines = configSettings.map(setting => `${setting.key}=${setting.format(active)} (${originOf(layers, setting)})`)
   const ignored = projectTrusted ? '' : ' (ignored until Pi trusts this project)'
   ctx.ui.notify(
     `permission-auto-review:\n${lines.join('\n')}\nglobal=${global.path}\nproject=${project.path}${ignored}`,
@@ -391,11 +417,11 @@ function showConfig(ctx: ExtensionCommandContext, active: AutoReviewConfig | und
 }
 
 function showDefaults(ctx: ExtensionCommandContext, active: AutoReviewConfig | undefined): void {
-  const { preset } = active ?? DEFAULT_CONFIG
-  const { builtInRules } = PRESETS[preset]
-  const lines = RULE_LISTS.map(list => `${list}: ${builtInRules[list].map(ruleLabel).join(', ') || 'none'}`)
+  const { preset } = active ?? defaultConfig
+  const { builtInRules } = presets[preset]
+  const lines = ruleLists.map(list => `${list}: ${builtInRules[list].map(ruleLabel).join(', ') || 'none'}`)
   ctx.ui.notify(
-    `Built-in rules of the ${preset} preset, which ${DEFAULTS_ENTRY} stands for:\n${lines.join('\n')}`,
+    `Built-in rules of the ${preset} preset, which ${defaultsEntry} stands for:\n${lines.join('\n')}`,
     'info',
   )
 }
@@ -406,18 +432,24 @@ async function resetConfig(
   requested: string | undefined,
 ): Promise<void> {
   if (ctx.mode !== 'tui') {
-    ctx.ui.notify(`/${COMMAND_NAME} reset requires interactive TUI mode.`, 'warning')
+    ctx.ui.notify(`/${commandName} reset requires interactive TUI mode.`, 'warning')
 
     return
   }
   await ctx.waitForIdle()
   if (requested !== undefined && requested !== 'global' && requested !== 'project') {
-    ctx.ui.notify(USAGE, 'warning')
+    ctx.ui.notify(commandUsage, 'warning')
 
     return
   }
   const scope = requested ?? (await chooseScope(ctx, 'Select configuration scope to reset'))
   if (scope === undefined) {
+    return
+  }
+  const projectTrusted = ctx.isProjectTrusted()
+  if (scope === 'project' && !projectTrusted) {
+    ctx.ui.notify('Project config is ignored until Pi trusts this project.', 'warning')
+
     return
   }
 
@@ -429,7 +461,7 @@ async function resetConfig(
   if (!confirmed) {
     return
   }
-  const reset = resetScope(snapshot, ctx.isProjectTrusted())
+  const reset = resetScope(snapshot, projectTrusted)
   if (!reset.ok) {
     ctx.ui.notify(reset.message, 'error')
 
@@ -442,25 +474,25 @@ async function resetConfig(
   })
 }
 
-const SUBCOMMANDS = [
+const subcommands = [
   { value: 'show', label: 'Show active config', description: 'Display effective values and their origins' },
   { value: 'path', label: 'Show config paths', description: 'Display global and project config paths' },
-  { value: 'defaults', label: 'Show built-in rules', description: `List the rules ${DEFAULTS_ENTRY} stands for` },
+  { value: 'defaults', label: 'Show built-in rules', description: `List the rules ${defaultsEntry} stands for` },
   { value: 'reset', label: 'Reset config', description: 'Delete one config layer and apply inherited values' },
   { value: 'help', label: 'Show help', description: 'Display command usage' },
 ]
 
-const RESET_SCOPES = [
+const resetScopeCompletions = [
   { value: 'reset global', label: 'Reset global config', description: 'Delete the global auto-review config' },
   { value: 'reset project', label: 'Reset project config', description: 'Delete the project auto-review config' },
 ]
 
 export function registerAutoReviewCommand(pi: ExtensionAPI, controller: AutoReviewCommandController): void {
-  pi.registerCommand(COMMAND_NAME, {
+  pi.registerCommand(commandName, {
     description: 'Configure pi-permission-auto-review without reloading the Pi session',
     getArgumentCompletions(prefix) {
       const normalized = prefix.trimStart().toLowerCase()
-      const matches = (normalized.startsWith('reset ') ? RESET_SCOPES : SUBCOMMANDS).filter(item =>
+      const matches = (normalized.startsWith('reset ') ? resetScopeCompletions : subcommands).filter(item =>
         item.value.startsWith(normalized),
       )
 
@@ -480,11 +512,15 @@ export function registerAutoReviewCommand(pi: ExtensionAPI, controller: AutoRevi
       } else if (normalized === 'defaults') {
         showDefaults(ctx, controller.getActiveConfig())
       } else if (normalized === 'help') {
-        ctx.ui.notify(USAGE, 'info')
+        ctx.ui.notify(commandUsage, 'info')
       } else if (normalized === 'reset' || normalized.startsWith('reset ')) {
-        await resetConfig(ctx, controller, normalized.split(WHITESPACE)[1])
+        const rest = normalized.slice('reset'.length).trimStart()
+        const spaceAt = rest.indexOf(' ')
+        const tabAt = rest.indexOf('\t')
+        const end = spaceAt < 0 ? tabAt : tabAt < 0 ? spaceAt : Math.min(spaceAt, tabAt)
+        await resetConfig(ctx, controller, rest === '' ? undefined : end < 0 ? rest : rest.slice(0, end))
       } else {
-        ctx.ui.notify(USAGE, 'warning')
+        ctx.ui.notify(commandUsage, 'warning')
       }
     },
   })

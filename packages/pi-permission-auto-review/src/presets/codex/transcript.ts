@@ -3,9 +3,9 @@ import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import { approximateTokens, serializeUnknown, truncateToFit } from '../../text.js'
 import { decodeSession } from '../session.js'
 
-const MAX_RECENT_UNTRUSTED_ENTRIES = 40
-const TRANSCRIPT_TOKENS = { message: 10_000, tool: 10_000 }
-const ENTRY_TOKENS = { message: 2_000, tool: 1_000 }
+const maxRecentUntrustedEntries = 40
+const transcriptTokenBudgets = { message: 10_000, tool: 10_000 }
+const entryTokenBudgets = { message: 2_000, tool: 1_000 }
 
 type TranscriptKind = 'user' | 'user_interaction' | 'assistant' | 'tool'
 
@@ -15,6 +15,10 @@ interface TranscriptEntry {
   label: string
   text: string
   truncated?: boolean
+}
+
+interface PreparedEntry extends TranscriptEntry {
+  rendered: string
 }
 
 interface TranscriptStats {
@@ -58,7 +62,10 @@ function transcriptEntries(event: SessionEvent): TranscriptEntry[] {
         },
       ]
     case 'userBash':
-      return [{ index, kind: 'tool', label: 'tool:user-bash', text: `${event.command}\n${event.output}` }]
+      // Respect Pi's exclusion flag so shell output hidden from model context never reaches the reviewer
+      return event.excluded
+        ? []
+        : [{ index, kind: 'tool', label: 'tool:user-bash', text: `${event.command}\n${event.output}` }]
     case 'note':
       return [{ index, kind: 'assistant', label: event.label, text: event.text }]
   }
@@ -72,12 +79,15 @@ function pool(entry: TranscriptEntry): 'message' | 'tool' {
   return entry.kind === 'tool' ? 'tool' : 'message'
 }
 
-function pretruncate(entry: TranscriptEntry): TranscriptEntry {
-  const text = truncateToFit(entry.text, ENTRY_TOKENS[pool(entry)] * 4, candidate =>
-    renderEntry({ ...entry, text: candidate }),
-  )
+function pretruncate(entry: TranscriptEntry): PreparedEntry {
+  const limit = entryTokenBudgets[pool(entry)] * 4
+  const full = renderEntry(entry)
+  if (full.length <= limit) {
+    return { ...entry, rendered: full }
+  }
+  const { text, rendered } = truncateToFit(entry.text, limit, candidate => renderEntry({ ...entry, text: candidate }))
 
-  return text === entry.text ? entry : { ...entry, text, truncated: true }
+  return { ...entry, text, truncated: true, rendered }
 }
 
 function isTrusted(entry: TranscriptEntry): boolean {
@@ -95,11 +105,11 @@ export function renderTranscript(sessionEntries: SessionEntry[], from = 0): Rend
     .flatMap(transcriptEntries)
     .map(pretruncate)
   const trusted = all.filter(isTrusted)
-  const selected = new Set<TranscriptEntry>()
+  const selected = new Set<PreparedEntry>()
   const used = { message: 0, tool: 0 }
-  const take = (entry: TranscriptEntry, force = false): boolean => {
-    const tokens = approximateTokens(renderEntry(entry))
-    if (!force && used[pool(entry)] + tokens > TRANSCRIPT_TOKENS[pool(entry)]) {
+  const take = (entry: PreparedEntry, force = false): boolean => {
+    const tokens = approximateTokens(entry.rendered)
+    if (!force && used[pool(entry)] + tokens > transcriptTokenBudgets[pool(entry)]) {
       return false
     }
     used[pool(entry)] += tokens
@@ -120,40 +130,52 @@ export function renderTranscript(sessionEntries: SessionEntry[], from = 0): Rend
   }
   let untrustedRetained = 0
   for (const entry of all.toReversed()) {
-    if (!isTrusted(entry) && untrustedRetained < MAX_RECENT_UNTRUSTED_ENTRIES && take(entry)) {
+    if (!isTrusted(entry) && untrustedRetained < maxRecentUntrustedEntries && take(entry)) {
       untrustedRetained += 1
     }
   }
 
-  const retained = all.filter(entry => selected.has(entry))
-  const tally = (kind?: TranscriptKind): { retained: number; omitted: number; truncated: number } => {
-    const matches = (entry: TranscriptEntry): boolean => kind === undefined || entry.kind === kind
-    const kept = retained.filter(matches)
-
-    return {
-      retained: kept.length,
-      omitted: all.filter(matches).length - kept.length,
-      truncated: kept.filter(entry => entry.truncated === true).length,
+  const entries: string[] = []
+  const latest = trusted.at(-1)
+  const stats: TranscriptStats = {
+    transcriptEntriesRetained: 0,
+    transcriptEntriesOmitted: 0,
+    transcriptEntriesTruncated: 0,
+    directUserEntriesRetained: 0,
+    directUserEntriesOmitted: 0,
+    directUserEntriesTruncated: 0,
+    userInteractionEntriesRetained: 0,
+    userInteractionEntriesOmitted: 0,
+    userInteractionEntriesTruncated: 0,
+    latestTrustedEntryRetained: latest !== undefined && selected.has(latest),
+  }
+  for (const entry of all) {
+    if (selected.has(entry)) {
+      entries.push(entry.rendered)
+      stats.transcriptEntriesRetained += 1
+      if (entry.truncated === true) {
+        stats.transcriptEntriesTruncated += 1
+      }
+      if (entry.kind === 'user') {
+        stats.directUserEntriesRetained += 1
+        if (entry.truncated === true) {
+          stats.directUserEntriesTruncated += 1
+        }
+      } else if (entry.kind === 'user_interaction') {
+        stats.userInteractionEntriesRetained += 1
+        if (entry.truncated === true) {
+          stats.userInteractionEntriesTruncated += 1
+        }
+      }
+    } else {
+      stats.transcriptEntriesOmitted += 1
+      if (entry.kind === 'user') {
+        stats.directUserEntriesOmitted += 1
+      } else if (entry.kind === 'user_interaction') {
+        stats.userInteractionEntriesOmitted += 1
+      }
     }
   }
-  const total = tally()
-  const user = tally('user')
-  const interaction = tally('user_interaction')
-  const latest = trusted.at(-1)
 
-  return {
-    entries: retained.map(renderEntry),
-    stats: {
-      transcriptEntriesRetained: total.retained,
-      transcriptEntriesOmitted: total.omitted,
-      transcriptEntriesTruncated: total.truncated,
-      directUserEntriesRetained: user.retained,
-      directUserEntriesOmitted: user.omitted,
-      directUserEntriesTruncated: user.truncated,
-      userInteractionEntriesRetained: interaction.retained,
-      userInteractionEntriesOmitted: interaction.omitted,
-      userInteractionEntriesTruncated: interaction.truncated,
-      latestTrustedEntryRetained: latest !== undefined && selected.has(latest),
-    },
-  }
+  return { entries, stats }
 }

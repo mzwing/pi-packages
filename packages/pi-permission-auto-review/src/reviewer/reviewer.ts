@@ -3,14 +3,16 @@ import type { ContextFile, Preset, ReviewFields, ReviewOutcome } from '../preset
 import type { ReviewConversation } from './conversation.js'
 import type { CallFailure, CallUsage } from './model-call.js'
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
-import type { Authorizer, AuthorizerVerdict, PromptPermissionDetails } from '@gotgenes/pi-permission-system'
-import { PRESETS } from '../presets/presets.js'
+import type { AuthorizerLog, PermissionQuery, PromptPermissionDetails } from '@gotgenes/pi-permission-system'
+import { presets } from '../presets/presets.js'
 import { createModelCall } from './model-call.js'
 import { resolveReviewModel } from './model.js'
 
-const DECISION_EVENT = 'auto_review.decision'
+const decisionEvent = 'auto_review.decision'
 
 type FailureCategory = 'provider-unresolved' | 'model-unresolved' | CallFailure
+
+export type ReviewerVerdict = { kind: 'allow' } | { kind: 'deny'; reason?: string } | { kind: 'defer' }
 
 export interface ReviewerRuntime {
   config: AutoReviewConfig
@@ -23,7 +25,7 @@ export interface ReviewerRuntime {
 }
 
 export interface PermissionReviewer {
-  authorize: Authorizer['authorize']
+  authorize: (details: PromptPermissionDetails, query: PermissionQuery, log: AuthorizerLog) => Promise<ReviewerVerdict>
   /** Clears the denials the preset counts per turn */
   resetTurn: () => void
 }
@@ -89,18 +91,18 @@ async function runReview(
 
 export function createPermissionReviewer(runtime: ReviewerRuntime): PermissionReviewer {
   const { config } = runtime
-  const preset = PRESETS[config.preset]
+  const preset = presets[config.preset]
   // Per reviewer, so a retired one finishing a review late cannot trip its successor
   const limiter = preset.createLimiter()
   // As upstream keeps it: concurrent reviews each continue the conversation they started from, and the last to finish wins
   let conversation: ReviewConversation | undefined
 
-  const authorize: Authorizer['authorize'] = async (details, _query, log) => {
+  const authorize: PermissionReviewer['authorize'] = async (details, _query, log) => {
     const startedAt = Date.now()
     const entryBase = { requestId: details.requestId, provider: config.provider, model: config.model }
     const elapsed = (): number => Math.max(0, Date.now() - startedAt)
     const logFailure = (entry: Record<string, unknown>): void => {
-      log.review(DECISION_EVENT, entry)
+      log.review(decisionEvent, entry)
       log.debug('auto_review.failure', entry)
     }
 
@@ -131,7 +133,7 @@ export function createPermissionReviewer(runtime: ReviewerRuntime): PermissionRe
           conversation = undefined
         }
         // Deferring would open the human prompt the user just escaped, and Pi drops an interrupted call's verdict anyway
-        const verdict: AuthorizerVerdict =
+        const verdict: ReviewerVerdict =
           result.failure === 'cancelled'
             ? { kind: 'deny', reason: 'The automatic review was cancelled before it finished' }
             : { kind: 'defer' }
@@ -144,17 +146,17 @@ export function createPermissionReviewer(runtime: ReviewerRuntime): PermissionRe
       conversation = result.conversation
       if (result.kind === 'allow') {
         limiter.recordNonDenial()
-        log.review(DECISION_EVENT, { ...entryBase, outcome: 'allow', durationMs, ...diagnostics })
+        log.review(decisionEvent, { ...entryBase, outcome: 'allow', durationMs, ...diagnostics })
 
         return { kind: 'allow' }
       }
       const denialLimit = limiter.recordDenial()
       if (denialLimit !== undefined) {
-        log.review(DECISION_EVENT, { ...entryBase, outcome: 'defer', denialLimit, durationMs, ...diagnostics })
+        log.review(decisionEvent, { ...entryBase, outcome: 'defer', denialLimit, durationMs, ...diagnostics })
 
         return { kind: 'defer' }
       }
-      log.review(DECISION_EVENT, { ...entryBase, outcome: 'deny', durationMs, ...diagnostics })
+      log.review(decisionEvent, { ...entryBase, outcome: 'deny', durationMs, ...diagnostics })
 
       return { kind: 'deny', reason: result.reason }
     } catch {

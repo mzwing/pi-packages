@@ -21,7 +21,7 @@ import {
 } from '../tasks/task.js'
 import { nonBlank, textResult } from '../tooling.js'
 
-const COORDINATOR_TOOLS: string[] = [
+const coordinatorTools: string[] = [
   'task_declare',
   'task_revise',
   'task_list',
@@ -32,7 +32,7 @@ const COORDINATOR_TOOLS: string[] = [
   'task_reject',
 ]
 // The coordinator writes task specs; code reaches the repository only through tasks, not through pi-subagents' agents either
-const WITHHELD_FROM_COORDINATOR = new Set(['edit', 'write', 'session_spawn', 'subagent', 'steer_subagent'])
+const withheldFromCoordinator = new Set(['edit', 'write', 'session_spawn', 'subagent', 'steer_subagent'])
 
 function describeRun(state: State, task: Task): string {
   if (task.state === 'declared') {
@@ -235,5 +235,5 @@ export function coordinate(pi: ExtensionAPI, ctx: ExtensionCommandContext): Runt
 }
 
 export function activateCoordinatorTools(pi: ExtensionAPI): void {
-  pi.setActiveTools([...pi.getActiveTools().filter(name => !WITHHELD_FROM_COORDINATOR.has(name)), ...COORDINATOR_TOOLS])
+  pi.setActiveTools([...pi.getActiveTools().filter(name => !withheldFromCoordinator.has(name)), ...coordinatorTools])
 }

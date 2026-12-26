@@ -3,11 +3,11 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_CONFIG } from '../../src/config.js'
+import { defaultConfig } from '../../src/config.js'
 import { initStore, readState, storeDirectory, updateState } from '../../src/tasks/store.js'
 import { beginReview, claimRoot, declareRoot } from '../../src/tasks/task.js'
 import { addWorkspace, bookmarkCommit, headOf, saveWorkingCopy } from '../../src/workspace/vcs.js'
-import { ADD_FILE_SPEC, useWorkspace } from '../helpers.js'
+import { addFileSpec, useWorkspace } from '../helpers.js'
 import { loadGovernor } from '../pi.js'
 
 function bindings(): Map<string, ChildBinding> {
@@ -26,7 +26,7 @@ describe('reviewer session', () => {
 
   async function underReview(): Promise<{ store: string; binding: ChildBinding }> {
     const store = storeDirectory(workspace.repo)
-    initStore(store, DEFAULT_CONFIG)
+    initStore(store, defaultConfig)
     const task = { name: 'task-T1', path: join(workspace.root, 'repo.tasks', 'T1') }
     const base = await bookmarkCommit(workspace.repo, 'main')
     await addWorkspace(workspace.repo, task, base)
@@ -35,7 +35,7 @@ describe('reviewer session', () => {
     const head = await headOf(workspace.repo, task)
     updateState(store, state => {
       state.lease = { sessionId: 'boss', pid: process.pid }
-      declareRoot(state, ADD_FILE_SPEC, 'main', [], 'boss', 1)
+      declareRoot(state, addFileSpec, 'main', [], 'boss', 1)
       claimRoot(state, 'T1', { sessionId: 'executor-1', pid: process.pid, workspace: task, sessions: 0 }, 2)
       state.tasks['T1']!.base.commit = base
       beginReview(state, 'T1', 'executor-1', head, 3)

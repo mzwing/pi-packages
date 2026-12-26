@@ -6,25 +6,25 @@ import { nextConversation, prepareReview, userMessage } from '../../reviewer/con
 import { replyText } from '../../reviewer/model-call.js'
 import { approximateTokens } from '../../text.js'
 import { DenialCounter } from './denial-counter.js'
-import { BUILT_IN_RULES, buildSystemPrompt, POLICY_REVISION } from './policy.js'
-import { buildFollowUpMessage, buildReviewMessage, THINKING_PROMPT } from './review-prompt.js'
+import { builtInRules, buildSystemPrompt, policyRevision } from './policy.js'
+import { buildFollowUpMessage, buildReviewMessage, thinkingPrompt } from './review-prompt.js'
 import { renderTranscript } from './transcript.js'
 import { parseFastVerdict, parseVerdict } from './verdict.js'
 
 // The verdict tag needs a handful of tokens, but some models reason first whatever they are asked, and their
 // reasoning counts toward the cap; Claude Code adds the thinking budget to its 64 tokens for the same reason
-const FAST_MAX_TOKENS = 1024
-const DENIAL_GUIDANCE =
+const fastPassMaxTokens = 1024
+const denialGuidance =
   'Do not reach the same result another way, such as by rewording, splitting or encoding the action or running it through another tool. Carry on with work that does not depend on it; if it is essential, stop and tell the user what you need and why, so they can approve it.'
 
-export const CLAUDE_CODE_PRESET: Preset = {
-  policyRevision: POLICY_REVISION,
-  builtInRules: BUILT_IN_RULES,
+export const claudeCodePreset: Preset = {
+  policyRevision,
+  builtInRules,
   createLimiter: () => new DenialCounter(),
   async review(input, complete) {
     const { config, branch, details, contextFiles } = input
     const systemPrompt = buildSystemPrompt(config.autoMode, contextFiles)
-    const prepared = prepareReview(input, { systemPrompt, reasoning: 'off', maxTokens: FAST_MAX_TOKENS }, after => {
+    const prepared = prepareReview(input, { systemPrompt, reasoning: 'off', maxTokens: fastPassMaxTokens }, after => {
       const rendered = renderTranscript(branch, details, after?.cursor)
 
       return {
@@ -51,8 +51,8 @@ export const CLAUDE_CODE_PRESET: Preset = {
     // Continuing the fast pass's exchange lets a provider's prompt cache serve the transcript a second time
     const thinkingRequest: ModelRequest = {
       systemPrompt,
-      messages: [...fastRequest.messages, fast.reply, userMessage(THINKING_PROMPT)],
-      tokens: fastRequest.tokens + approximateTokens(replyText(fast.reply) + THINKING_PROMPT),
+      messages: [...fastRequest.messages, fast.reply, userMessage(thinkingPrompt)],
+      tokens: fastRequest.tokens + approximateTokens(replyText(fast.reply) + thinkingPrompt),
       // Reasons natively, as Claude refuses a request to write its reasoning out (`reasoning_extraction`)
       reasoning: config.reasoning,
     }
@@ -69,7 +69,7 @@ export const CLAUDE_CODE_PRESET: Preset = {
 
     return {
       kind: 'deny',
-      reason: `${verdict.reason} ${DENIAL_GUIDANCE}`,
+      reason: `${verdict.reason} ${denialGuidance}`,
       fields: { ...escalated, category: verdict.category },
       conversation: next,
     }

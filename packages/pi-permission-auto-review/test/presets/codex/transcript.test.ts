@@ -183,6 +183,21 @@ describe('transcript rendering', () => {
     ])
   })
 
+  it('omits user bash executions excluded from context', () => {
+    const entries = [
+      messageEntry('shown', 'bashExecution', undefined, { command: 'git log', output: 'commit 1' }),
+      messageEntry('hidden', 'bashExecution', undefined, {
+        command: 'cat .env',
+        output: 'TOKEN=secret',
+        excludeFromContext: true,
+      }),
+    ]
+
+    expect(records(entries)).toEqual([
+      { index: 0, source: 'tool', label: 'tool:user-bash', content: 'git log\ncommit 1' },
+    ])
+  })
+
   it('caps only untrusted entries and retains the latest trusted records beyond forty entries', () => {
     const entries = [
       messageEntry('first-user', 'user', 'Initial instruction'),

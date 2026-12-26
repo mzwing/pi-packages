@@ -3,10 +3,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { dirname, join } from 'node:path'
-import { hubPath, listJsonFiles, readJson, writeJsonAtomic } from '../files.js'
+import { assertValidSessionId, hubPath, listJsonFiles, readJson, writeJsonAtomic } from '../files.js'
 
 /** Emitted on `pi.events` in the recipient for every mail it hands to its model */
-export const MAIL_EVENT = 'session-hub:mail'
+export const mailEvent = 'session-hub:mail'
 
 export interface Mail {
   id: string
@@ -22,7 +22,7 @@ export interface Mail {
 export type OutgoingMail = Omit<Mail, 'id' | 'sentAt'>
 
 function queueDirectory(sessionId: string): string {
-  return hubPath('mail', sessionId)
+  return hubPath('mail', assertValidSessionId(sessionId))
 }
 
 function mailPath(mail: Mail): string {
@@ -36,8 +36,15 @@ function socketPath(sessionId: string): string {
 
 export function readQueue(sessionId: string): Mail[] {
   const directory = queueDirectory(sessionId)
+  const queued: Mail[] = []
+  for (const name of listJsonFiles(directory)) {
+    const mail = readJson<Mail>(join(directory, name))
+    if (mail !== undefined) {
+      queued.push(mail)
+    }
+  }
 
-  return listJsonFiles(directory).flatMap(name => readJson<Mail>(join(directory, name)) ?? [])
+  return queued
 }
 
 export function removeMail(mail: Mail): void {

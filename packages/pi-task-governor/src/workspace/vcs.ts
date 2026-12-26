@@ -1,14 +1,12 @@
-import { execFile } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
+import { runProcess } from './process.js'
 
 // The user's own jj config applies; these keep its output machine-readable whatever that config says
-const BASE_ARGUMENTS = ['--no-pager', '--color=never', '--config', 'ui.diff-formatter=:git']
+const baseArguments = ['--no-pager', '--color=never', '--config', 'ui.diff-formatter=:git']
 // Another task can move the bookmark between this task's rebase and its bookmark update
-const MERGE_ATTEMPTS = 3
+const maxMergeAttempts = 3
+const jjTimeoutMs = 2 * 60_000
 
 export interface Workspace {
   /** jj's name for it; `<name>@-` is the task's head */
@@ -22,9 +20,23 @@ export type MergeResult =
   | { kind: 'conflicted'; onto: string }
   | { kind: 'failed-checks'; detail: string; onto: string }
 
+export interface DiffPreview {
+  text: string
+  truncatedBy?: 'lines' | 'bytes' | undefined
+}
+
 async function jj(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   try {
-    return await execFileAsync('jj', [...BASE_ARGUMENTS, ...args], { cwd, maxBuffer: 64 * 1024 * 1024 })
+    const result = await runProcess('jj', [...baseArguments, ...args], { cwd, timeoutMs: jjTimeoutMs })
+    if (result.timedOut) {
+      throw new Error(`timed out after ${jjTimeoutMs} ms`)
+    }
+    if (result.exitCode !== 0) {
+      const detail = result.stderr.trim()
+      throw new Error(detail === '' ? `exited ${result.exitCode ?? 'unknown'}` : detail)
+    }
+
+    return { stdout: result.stdout, stderr: result.stderr }
   } catch (error) {
     const failure = error as { stderr?: string; message: string }
     const detail = failure.stderr?.trim() ?? ''
@@ -123,6 +135,54 @@ export async function diff(repo: string, from: string, to: string, stat: boolean
   return stdout
 }
 
+/** Streams a git diff and stops collecting as soon as either limit is exceeded */
+export async function diffPreview(
+  repo: string,
+  from: string,
+  to: string,
+  maxLines: number,
+  maxBytes: number,
+): Promise<DiffPreview> {
+  const args = ['-R', repo, '--ignore-working-copy', 'diff', '--git', '--from', from, '--to', to]
+  let newlines = 0
+  let truncatedBy: 'lines' | 'bytes' | undefined
+  const result = await runProcess('jj', [...baseArguments, ...args], {
+    cwd: repo,
+    timeoutMs: jjTimeoutMs,
+    shouldStop: (chunk, stdoutBytes) => {
+      if (stdoutBytes > maxBytes) {
+        truncatedBy = 'bytes'
+
+        return true
+      }
+      for (const byte of chunk) {
+        if (byte === 10) {
+          newlines += 1
+          if (newlines > maxLines) {
+            truncatedBy = 'lines'
+
+            return true
+          }
+        }
+      }
+
+      return false
+    },
+  })
+  if (truncatedBy !== undefined) {
+    return { text: '', truncatedBy }
+  }
+  if (result.timedOut) {
+    throw new Error(`jj ${args.join(' ')} failed: timed out after ${jjTimeoutMs} ms`)
+  }
+  if (result.exitCode !== 0) {
+    const detail = result.stderr.trim()
+    throw new Error(`jj ${args.join(' ')} failed: ${detail === '' ? `exited ${result.exitCode ?? 'unknown'}` : detail}`)
+  }
+
+  return { text: result.stdout.trimEnd() }
+}
+
 function lines(stdout: string): string[] {
   return stdout.split('\n').filter(line => line !== '')
 }
@@ -191,7 +251,7 @@ export async function mergeInto(
 
       return { kind: 'merged', commit: target, onto }
     } catch (error) {
-      if (attempt === MERGE_ATTEMPTS || (await isAncestor(repo, quote(bookmark), target))) {
+      if (attempt === maxMergeAttempts || (await isAncestor(repo, quote(bookmark), target))) {
         throw error
       }
     }

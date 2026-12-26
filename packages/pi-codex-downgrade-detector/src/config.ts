@@ -4,8 +4,8 @@ import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
 
-export const EXTENSION_ID = 'pi-codex-downgrade-detector'
-const CONFIG_SCHEMA_URL =
+export const extensionId = 'pi-codex-downgrade-detector'
+const configSchemaUrl =
   'https://raw.githubusercontent.com/mzwing/pi-packages/master/packages/pi-codex-downgrade-detector/schemas/config.schema.json'
 
 const nonBlankSchema = v.pipe(v.string(), v.trim(), v.minLength(1))
@@ -28,7 +28,7 @@ const configSchema = v.strictObject({
   notify: v.optional(v.boolean(), true),
 })
 
-// `isolatedDeclarations` cannot emit a `v.InferOutput` of a private schema; `DEFAULT_CONFIG` keeps the two in step
+// `isolatedDeclarations` cannot emit a `v.InferOutput` of a private schema; `defaultConfig` keeps the two in step
 export interface DetectorConfig {
   $schema?: string | undefined
   providers: string[]
@@ -37,7 +37,7 @@ export interface DetectorConfig {
   notify: boolean
 }
 
-export const DEFAULT_CONFIG: DetectorConfig = v.parse(configSchema, {})
+export const defaultConfig: DetectorConfig = v.parse(configSchema, {})
 
 export interface ConfigPaths {
   global: string
@@ -51,8 +51,8 @@ export interface LoadedConfig {
 
 export function configPaths(cwd: string): ConfigPaths {
   return {
-    global: join(getAgentDir(), 'extensions', EXTENSION_ID, 'config.json'),
-    project: join(cwd, '.pi', 'extensions', EXTENSION_ID, 'config.json'),
+    global: join(getAgentDir(), 'extensions', extensionId, 'config.json'),
+    project: join(cwd, '.pi', 'extensions', extensionId, 'config.json'),
   }
 }
 
@@ -100,7 +100,7 @@ export function loadConfig(cwd: string): LoadedConfig {
   const global = readScope(paths.global, issues)
   const project = readScope(paths.project, issues)
   if (global === undefined || project === undefined) {
-    return { config: DEFAULT_CONFIG, issues }
+    return { config: defaultConfig, issues }
   }
 
   // A project that ranks one new slug keeps the ranks the global file established
@@ -116,5 +116,5 @@ export function buildJsonSchema(): Record<string, unknown> {
     ignoreActions: ['trim'],
   })
 
-  return { $schema, $id: CONFIG_SCHEMA_URL, ...schema }
+  return { $schema, $id: configSchemaUrl, ...schema }
 }

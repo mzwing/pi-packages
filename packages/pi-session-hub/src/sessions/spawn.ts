@@ -3,9 +3,9 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import process from 'node:process'
-import { hubPath } from '../files.js'
+import { assertValidSessionId, hubPath } from '../files.js'
 
-const RUNTIME_EXECUTABLE = /^(?:node|bun)(?:\.exe)?$/
+const runtimeExecutables = new Set(['node', 'bun', 'node.exe', 'bun.exe'])
 
 export interface SpawnOptions {
   cwd: string
@@ -31,7 +31,7 @@ function piInvocation(args: string[]): { command: string; args: string[] } {
     return { command: process.execPath, args: [script, ...args] }
   }
 
-  return RUNTIME_EXECUTABLE.test(basename(process.execPath).toLowerCase())
+  return runtimeExecutables.has(basename(process.execPath).toLowerCase())
     ? { command: 'pi', args }
     : { command: process.execPath, args }
 }
@@ -41,7 +41,7 @@ function option(flag: string, value: string | undefined): string[] {
 }
 
 export function logPath(sessionId: string): string {
-  return hubPath('logs', `${sessionId}.log`)
+  return hubPath('logs', `${assertValidSessionId(sessionId)}.log`)
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { PromptPermissionDetails } from '@gotgenes/pi-permission-system'
 
-const PERMISSION_FIELDS = [
+const permissionFields = [
   'requestId',
   'source',
   'agentName',
@@ -23,6 +23,6 @@ const PERMISSION_FIELDS = [
 /** The ask as the reviewer sees it, never truncated: a reviewer must not approve an action it saw only in part */
 export function permissionRequest(details: PromptPermissionDetails): Record<string, unknown> {
   return Object.fromEntries(
-    PERMISSION_FIELDS.flatMap(field => (details[field] === undefined ? [] : [[field, details[field]]])),
+    permissionFields.flatMap(field => (details[field] === undefined ? [] : [[field, details[field]]])),
   )
 }

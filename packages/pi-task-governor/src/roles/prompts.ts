@@ -1,14 +1,16 @@
 import type { GovernorConfig } from '../config.js'
 import type { Role } from '../sessions/runtime.js'
 import type { Evidence, State, Task } from '../tasks/task.js'
+import type { DiffPreview } from '../workspace/vcs.js'
 import { focusChain, focusOf, renderBrief, requireTask } from '../tasks/task.js'
 
 // Enough history for a session taking over to see why the task came back to it; task_show has the rest
-const RECENT_EVENTS = 6
-// A longer diff reaches the coordinator as the command that shows it
-const SIGN_OFF_DIFF_LINES = 300
+const recentEventLimit = 6
+// A longer or larger diff reaches the coordinator as the command that shows it
+export const maxInlineDiffLines = 300
+export const maxInlineDiffBytes: number = 32 * 1024
 
-const ROLE_SECTIONS: Record<Role, string> = {
+const roleSections: Record<Role, string> = {
   coordinator: [
     'You coordinate the work on this jj repository for the user as its tech lead. You never change code yourself: you have no edit or write tools and no agents of your own, so the repository changes only through tasks.',
     "Your bash runs jj and git like the user's own. Merged work lands on its bookmark, not in this workspace's working copy: read it with `jj log -r <bookmark>` and `jj file show -r <bookmark> <path>`, and move the working copy only when the user asks.",
@@ -57,8 +59,8 @@ export function roleSection(role: Role, config: GovernorConfig): string {
   const added = config.roles[role].instructions
 
   return added === undefined
-    ? ROLE_SECTIONS[role]
-    : `${ROLE_SECTIONS[role]}\nInstructions for this role from the governor config:\n${added}`
+    ? roleSections[role]
+    : `${roleSections[role]}\nInstructions for this role from the governor config:\n${added}`
 }
 
 /**
@@ -74,7 +76,7 @@ export function executorPrompt(state: State, root: Task, predecessor: string | u
   const events = chain
     .flatMap(task => task.log.map(entry => ({ ...entry, task: task.id })))
     .sort((left, right) => left.at - right.at)
-    .slice(-RECENT_EVENTS)
+    .slice(-recentEventLimit)
 
   return [
     `Continue this task as its executor, taking over from session ${predecessor}. The workspace and everything committed in it are intact; read that session with session_read only where the board and the notes below leave you unsure.`,
@@ -120,12 +122,11 @@ export function signOffRequest(
   state: State,
   task: Task,
   stat: string,
-  diff: string,
+  diff: DiffPreview,
   overlapping: { task: Task; files: string[] }[],
 ): string {
   const review = task.reviews.at(-1)!
   const command = `jj diff --from ${task.base.commit} --to ${task.signedCommit}`
-  const lines = diff.trimEnd().split('\n')
   const overlaps = overlapping.map(
     ({ task: other, files }) =>
       `- ${other.id}, ${other.state === 'done' ? `merged into ${task.base.bookmark} since ${task.id} started` : 'still open'}: ${files.join(', ')}`,
@@ -142,9 +143,11 @@ export function signOffRequest(
     ...(review.findings === '' ? [] : [`Its reviewer's notes: ${review.findings}`]),
     ...(task.note === undefined ? [] : [`Its executor's note:\n${task.note}`]),
     `The change (\`${command}\`):\n${stat.trimEnd()}`,
-    lines.length > SIGN_OFF_DIFF_LINES
-      ? `The diff runs to ${lines.length} lines; read it with \`${command}\` where the rest leaves doubt.`
-      : lines.join('\n'),
+    diff.truncatedBy === 'lines'
+      ? `The diff exceeds ${maxInlineDiffLines} lines; read it with \`${command}\` where the rest leaves doubt.`
+      : diff.truncatedBy === 'bytes'
+        ? `The diff exceeds ${maxInlineDiffBytes} bytes; read it with \`${command}\` where the rest leaves doubt.`
+        : diff.text,
     ...(overlaps.length === 0 ? [] : [`Other tasks change files that ${task.id} changes too:\n${overlaps.join('\n')}`]),
     ...(waiting.length === 0
       ? []
@@ -168,7 +171,7 @@ export function reviewerPrompt(state: State, task: Task, commit: string, report:
   ].join('\n\n')
 }
 
-export const REVIEWER_NUDGE =
+export const reviewerNudge =
   'You have not given a verdict. Finish with exactly one task_verdict call: pass with evidence for every criterion, or fail with precise findings.'
 
 export function returnToParentPrompt(state: State, child: Task): string {

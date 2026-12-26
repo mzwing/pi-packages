@@ -15,7 +15,7 @@ import {
   unpublishPermissionsService,
 } from '@gotgenes/pi-permission-system'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EXTENSION_ID } from '../src/config/config.js'
+import { extensionId } from '../src/config/config.js'
 import { configPath } from '../src/config/store.js'
 import permissionAutoReview from '../src/index.js'
 import { permissionDetails, useWorkspace, writeFile } from './helpers.js'
@@ -23,8 +23,8 @@ import { permissionDetails, useWorkspace, writeFile } from './helpers.js'
 type Handler = (...arguments_: unknown[]) => unknown
 type Authorize = Authorizer['authorize']
 
-const SESSION_ID = 'session-root'
-const DENY = '{"outcome":"deny","rationale":"Not authorized."}'
+const rootSessionId = 'session-root'
+const denyReply = '{"outcome":"deny","rationale":"Not authorized."}'
 
 describe('permission auto-review extension', () => {
   const workspace = useWorkspace()
@@ -36,7 +36,7 @@ describe('permission auto-review extension', () => {
     }
   })
 
-  function publish(registerAuthorizer: PermissionsService['registerAuthorizer'], sessionId = SESSION_ID) {
+  function publish(registerAuthorizer: PermissionsService['registerAuthorizer'], sessionId = rootSessionId) {
     const service = { registerAuthorizer } as PermissionsService
     publishPermissionsService(sessionId, service)
     published.push([sessionId, service])
@@ -68,7 +68,7 @@ describe('permission auto-review extension', () => {
     return { registry, streamSimple }
   }
 
-  function start(registry: ModelRegistry = reviewRegistry(DENY).registry, projectTrusted = true) {
+  function start(registry: ModelRegistry = reviewRegistry(denyReply).registry, projectTrusted = true) {
     const handlers = new Map<string, Handler[]>()
     const eventHandlers = new Map<string, Handler[]>()
     let command: Omit<RegisteredCommand, 'name' | 'sourceInfo'> | undefined
@@ -93,7 +93,7 @@ describe('permission auto-review extension', () => {
     const context = {
       cwd: workspace.cwd,
       modelRegistry: registry,
-      sessionManager: { getBranch: () => [], getSessionId: () => SESSION_ID },
+      sessionManager: { getBranch: () => [], getSessionId: () => rootSessionId },
       ui: { setStatus },
       isProjectTrusted: () => projectTrusted,
     }
@@ -104,7 +104,7 @@ describe('permission auto-review extension', () => {
       start: () => emit('session_start', {}, context),
       shutdown: () => emit('session_shutdown', {}, context),
       setStatus,
-      ready(sessionId: string | null = SESSION_ID) {
+      ready(sessionId: string | null = rootSessionId) {
         for (const handler of eventHandlers.get(PERMISSIONS_READY_CHANNEL) ?? []) {
           handler({ sessionId, adjudicatesLocally: true } satisfies PermissionsReadyEvent)
         }
@@ -213,7 +213,7 @@ describe('permission auto-review extension', () => {
     const { verdict, entry } = await review(registerAuthorizer.mock.calls[0]?.[1])
     expect(verdict).toEqual({ kind: 'defer' })
     expect(entry).toEqual(['auto_review.decision', expect.objectContaining({ errorCategory: 'config-invalid' })])
-    expect(harness.setStatus).toHaveBeenLastCalledWith(EXTENSION_ID, 'auto-review inactive: invalid config')
+    expect(harness.setStatus).toHaveBeenLastCalledWith(extensionId, 'auto-review inactive: invalid config')
   })
 
   it('ignores the config of a project Pi does not trust, and warns that it does', async () => {
@@ -221,7 +221,7 @@ describe('permission auto-review extension', () => {
     const registerAuthorizer = vi.fn((_name: string, _authorize: Authorize) => vi.fn())
     publish(registerAuthorizer)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const harness = start(reviewRegistry(DENY).registry, false)
+    const harness = start(reviewRegistry(denyReply).registry, false)
 
     harness.start()
     harness.ready()
@@ -239,15 +239,15 @@ describe('permission auto-review extension', () => {
     const harness = start()
 
     harness.start()
-    expect(harness.setStatus).toHaveBeenLastCalledWith(EXTENSION_ID, 'auto-review inactive')
+    expect(harness.setStatus).toHaveBeenLastCalledWith(extensionId, 'auto-review inactive')
     harness.ready()
-    expect(harness.setStatus).toHaveBeenLastCalledWith(EXTENSION_ID, 'auto-review ready')
+    expect(harness.setStatus).toHaveBeenLastCalledWith(extensionId, 'auto-review ready')
 
     await review(registerAuthorizer.mock.calls[0]?.[1])
-    expect(harness.setStatus).toHaveBeenLastCalledWith(EXTENSION_ID, 'auto-review ready · 1 denied')
+    expect(harness.setStatus).toHaveBeenLastCalledWith(extensionId, 'auto-review ready · 1 denied')
 
     harness.shutdown()
-    expect(harness.setStatus).toHaveBeenLastCalledWith(EXTENSION_ID, undefined)
+    expect(harness.setStatus).toHaveBeenLastCalledWith(extensionId, undefined)
   })
 
   it('hot-swaps the reviewer generation after a config reset, closing the circuit', async () => {
@@ -260,7 +260,7 @@ describe('permission auto-review extension', () => {
       .mockReturnValueOnce(firstDispose)
       .mockReturnValueOnce(secondDispose)
     publish(registerAuthorizer)
-    const { registry, streamSimple } = reviewRegistry(DENY)
+    const { registry, streamSimple } = reviewRegistry(denyReply)
     const harness = start(registry)
     harness.start()
     harness.ready()

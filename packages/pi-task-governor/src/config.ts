@@ -4,12 +4,12 @@ import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import { toJsonSchema } from '@valibot/to-json-schema'
 import * as v from 'valibot'
 
-export const EXTENSION_ID = 'pi-task-governor'
-const CONFIG_SCHEMA_URL =
+export const extensionId = 'pi-task-governor'
+const configSchemaUrl =
   'https://raw.githubusercontent.com/mzwing/pi-packages/master/packages/pi-task-governor/schemas/config.schema.json'
 
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-const ENV_PROVIDERS = ['auto', 'direnv', 'flake', 'none'] as const
+const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const envProviders = ['auto', 'direnv', 'flake', 'none'] as const
 
 const nonBlankSchema = v.pipe(v.string(), v.trim(), v.minLength(1))
 const maxExecutorsSchema = v.pipe(v.number(), v.safeInteger(), v.minValue(1))
@@ -24,11 +24,11 @@ const coordinatorSchema = v.strictObject({
 const roleSchema = v.strictObject({
   ...coordinatorSchema.entries,
   model: v.optional(nonBlankSchema),
-  thinking: v.optional(v.picklist(THINKING_LEVELS)),
+  thinking: v.optional(v.picklist(thinkingLevels)),
 })
 
 const envSchema = v.strictObject({
-  provider: v.optional(v.picklist(ENV_PROVIDERS)),
+  provider: v.optional(v.picklist(envProviders)),
   setup: v.optional(v.array(nonBlankSchema)),
 })
 
@@ -72,7 +72,7 @@ const configSchema = v.strictObject({
   ),
   env: v.optional(
     v.strictObject({
-      provider: v.optional(v.picklist(ENV_PROVIDERS), 'auto'),
+      provider: v.optional(v.picklist(envProviders), 'auto'),
       setup: v.optional(v.array(nonBlankSchema), []),
     }),
     {},
@@ -82,8 +82,8 @@ const configSchema = v.strictObject({
 
 type ConfigFile = v.InferOutput<typeof fileSchema>
 
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
-export type EnvProvider = (typeof ENV_PROVIDERS)[number]
+export type ThinkingLevel = (typeof thinkingLevels)[number]
+export type EnvProvider = (typeof envProviders)[number]
 
 interface CoordinatorConfig {
   /** Added to the role's built-in instructions in its system prompt */
@@ -96,7 +96,7 @@ interface RoleConfig extends CoordinatorConfig {
   thinking?: ThinkingLevel | undefined
 }
 
-// `isolatedDeclarations` cannot emit a `v.InferOutput` of a private schema; `DEFAULT_CONFIG` keeps the two in step
+// `isolatedDeclarations` cannot emit a `v.InferOutput` of a private schema; `defaultConfig` keeps the two in step
 export interface GovernorConfig {
   $schema?: string | undefined
   /** Where task workspaces go; defaults to `<repo>.tasks` beside the repository */
@@ -113,15 +113,15 @@ export interface GovernorConfig {
   globalChecks: { statement: string; check: string }[]
 }
 
-export const DEFAULT_CONFIG: GovernorConfig = v.parse(configSchema, {})
+export const defaultConfig: GovernorConfig = v.parse(configSchema, {})
 
 export interface LoadedConfig {
   config: GovernorConfig
   issues: string[]
 }
 
-// Not imported from tooling.ts: scripts/generate-schema.ts runs this file under Node, which cannot resolve `.js` imports of sources
-function describeError(error: unknown): string {
+// Defined here so scripts/generate-schema.ts can load config.ts under Node without rewriting `.js` imports
+export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
@@ -158,8 +158,8 @@ function readScope(path: string, issues: string[]): ConfigFile | undefined {
 
 export function configPaths(repoRoot: string): { global: string; project: string } {
   return {
-    global: join(getAgentDir(), 'extensions', EXTENSION_ID, 'config.json'),
-    project: join(repoRoot, '.pi', 'extensions', EXTENSION_ID, 'config.json'),
+    global: join(getAgentDir(), 'extensions', extensionId, 'config.json'),
+    project: join(repoRoot, '.pi', 'extensions', extensionId, 'config.json'),
   }
 }
 
@@ -173,7 +173,7 @@ export function loadConfig(repoRoot: string, projectTrusted: boolean): LoadedCon
   const global = readScope(paths.global, issues)
   const project = projectTrusted ? readScope(paths.project, issues) : {}
   if (global === undefined || project === undefined) {
-    return { config: DEFAULT_CONFIG, issues }
+    return { config: defaultConfig, issues }
   }
   const config = v.parse(configSchema, {
     ...global,
@@ -197,5 +197,5 @@ export function buildJsonSchema(): Record<string, unknown> {
     ignoreActions: ['trim'],
   })
 
-  return { $schema, $id: CONFIG_SCHEMA_URL, ...schema }
+  return { $schema, $id: configSchemaUrl, ...schema }
 }

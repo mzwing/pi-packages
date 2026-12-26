@@ -21,7 +21,7 @@ import { nonBlank, textResult } from '../tooling.js'
 import { bookmarkCommit, headOf, saveWorkingCopy } from '../workspace/vcs.js'
 import { unblock } from './coordinator.js'
 
-const SPEC_PARAMETERS = {
+const specParameters = {
   title: nonBlank('Short imperative title'),
   problem: nonBlank('What is wrong or missing, and why it matters'),
   scope: nonBlank('What the task changes: the content of the work'),
@@ -46,7 +46,7 @@ export function registerDeclareTools(pi: ExtensionAPI, host: Host): void {
       description:
         'Declare a root task. It queues until an executor slot is free, and until the tasks in `after` are merged; an independent executor session then claims it and works it in its own jj workspace. Once a reviewer signs it off with evidence, you sign it off too, and it merges into the bookmark. Scope, boundary and non-goals fence the work in; every acceptance criterion needs evidence before sign-off, so prefer criteria with a check command.',
       parameters: Type.Object({
-        ...SPEC_PARAMETERS,
+        ...specParameters,
         bookmark: Type.Optional(
           nonBlank('Bookmark the task branches from and merges back into (default from the config, usually main)'),
         ),
@@ -81,7 +81,7 @@ export function registerDeclareTools(pi: ExtensionAPI, host: Host): void {
       parameters: Type.Object({
         id: nonBlank('Task id, such as T3 or T3.1'),
         reason: nonBlank('Why the brief changes, for whoever works the task next'),
-        ...Type.Partial(Type.Object(SPEC_PARAMETERS)).properties,
+        ...Type.Partial(Type.Object(specParameters)).properties,
       }),
       defaultActive: false,
       async execute(_toolCallId, params) {
@@ -123,7 +123,7 @@ export function registerDeclareTools(pi: ExtensionAPI, host: Host): void {
       label: 'Open subtask',
       description:
         'Open a subtask of your current task for a separate problem that must be solved first, and dive into it: it shares the workspace, and its parent waits until it is signed off. Fence it in as tightly as a root task.',
-      parameters: Type.Object(SPEC_PARAMETERS),
+      parameters: Type.Object(specParameters),
       defaultActive: false,
       executionMode: 'sequential',
       async execute(_toolCallId, params) {

@@ -2,7 +2,7 @@ import process from 'node:process'
 import { describe, expect, it } from 'vitest'
 import { listenForMail, readQueue, stopListening } from '../../src/mail/mailbox.js'
 import { registerSession } from '../../src/sessions/registry.js'
-import { loadHub, sessionContext, useAgentDir } from '../helpers.js'
+import { invalidSessionIds, loadHub, sessionContext, useAgentDir } from '../helpers.js'
 
 async function run(tool: string, params: Record<string, unknown>, sessionId = 'me') {
   const definition = loadHub().tools.get(tool)!
@@ -43,5 +43,11 @@ describe('session tools', () => {
     registerRunning('peer')
 
     await expect(run('session_spawn', { prompt: 'go on', resume: 'peer' })).rejects.toThrow('still running')
+  })
+
+  it.each(invalidSessionIds)('rejects unsafe session id %j', async id => {
+    await expect(run('session_read', { session: id })).rejects.toThrow('Invalid session id')
+    await expect(run('session_send', { to: id, message: 'hi' })).rejects.toThrow('Invalid session id')
+    await expect(run('session_spawn', { prompt: 'go on', resume: id })).rejects.toThrow('Invalid session id')
   })
 })

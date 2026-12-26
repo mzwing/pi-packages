@@ -1,15 +1,21 @@
-import type { CatalogEntry, CatalogIndex, NormalizedSource, ResolvedConfig, SourceId } from '../types.js'
+import type { ResolvedConfig } from '../config.js'
+import type { CatalogIndex } from './catalog-index.js'
+import type { CatalogEntry, NormalizedSource, SourceId } from './sources.js'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
-import { EXTENSION_ID } from '../config.js'
-import { describeError } from '../util.js'
+import { describeError, extensionId } from '../util.js'
 import { buildCatalogIndex } from './catalog-index.js'
 import { normalizeModelsDev, normalizePiDev } from './sources.js'
 
-const CACHE_VERSION = 1
+const cacheVersion = 1
 
-const SOURCES: Record<SourceId, { url: string; file: string; normalize: (payload: unknown) => NormalizedSource }> = {
+const catalogSources: Record<
+  SourceId,
+  { url: string; file: string; normalize: (payload: unknown) => NormalizedSource }
+> = {
   'pi.dev': { url: 'https://pi.dev/api/models', file: 'pi-dev.json', normalize: normalizePiDev },
   'models.dev': { url: 'https://models.dev/models.json', file: 'models-dev.json', normalize: normalizeModelsDev },
 }
@@ -41,19 +47,19 @@ export interface CatalogSnapshot {
 }
 
 function cachePath(config: ResolvedConfig, source: SourceId): string {
-  return join(config.cache.dir ?? join(getAgentDir(), 'extensions', EXTENSION_ID, 'cache'), SOURCES[source].file)
+  return join(config.cache.dir ?? join(getAgentDir(), 'extensions', extensionId, 'cache'), catalogSources[source].file)
 }
 
 /** A corrupt or foreign envelope reads as absent and stays on disk until the next successful fetch replaces it */
-function readCache(config: ResolvedConfig, source: SourceId): CachedEnvelope | undefined {
+function readCache(path: string, source: SourceId): CachedEnvelope | undefined {
   let envelope: Partial<CachedEnvelope> | null
   try {
-    envelope = JSON.parse(readFileSync(cachePath(config, source), 'utf8')) as Partial<CachedEnvelope> | null
+    envelope = JSON.parse(readFileSync(path, 'utf8')) as Partial<CachedEnvelope> | null
   } catch {
     return undefined
   }
   const usable =
-    envelope?.version === CACHE_VERSION &&
+    envelope?.version === cacheVersion &&
     envelope.source === source &&
     Array.isArray(envelope.entries) &&
     Array.isArray(envelope.vendors) &&
@@ -65,7 +71,7 @@ function readCache(config: ResolvedConfig, source: SourceId): CachedEnvelope | u
 
 function writeCache(config: ResolvedConfig, envelope: CachedEnvelope): void {
   const path = cachePath(config, envelope.source)
-  const temporary = `${path}.tmp`
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
   try {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(temporary, `${JSON.stringify(envelope)}\n`, 'utf8')
@@ -119,7 +125,7 @@ async function fetchCatalog(
   if (cached?.lastModified !== undefined) {
     headers.set('if-modified-since', cached.lastModified)
   }
-  const response = await fetch(SOURCES[source].url, {
+  const response = await fetch(catalogSources[source].url, {
     headers,
     signal: AbortSignal.any([signal, AbortSignal.timeout(config.network.timeoutMs)]),
   })
@@ -140,19 +146,32 @@ async function fetchCatalog(
 
 export class CatalogStore {
   private readonly errors = new Map<SourceId, string>()
+  /** One-shot handoff so `refresh` immediately after `load` avoids re-parsing existing cache files */
+  private preloaded: Map<string, CachedEnvelope> | undefined
 
   /** Cache only, so it is safe before any network work has happened */
   load(config: ResolvedConfig): CatalogSnapshot {
-    return this.snapshot(
-      config,
-      config.sources.map(source => readCache(config, source)),
-    )
+    const loaded = new Map<string, CachedEnvelope>()
+    const envelopes = config.sources.map(source => {
+      const path = cachePath(config, source)
+      const envelope = readCache(path, source)
+      if (envelope !== undefined) {
+        loaded.set(path, envelope)
+      }
+
+      return envelope
+    })
+    this.preloaded = loaded
+
+    return this.snapshot(config, envelopes)
   }
 
   async refresh(config: ResolvedConfig, signal: AbortSignal, force = false): Promise<CatalogSnapshot> {
+    const loaded = force ? undefined : this.preloaded
+    this.preloaded = undefined
     const envelopes: (CachedEnvelope | undefined)[] = []
     for (const source of config.sources) {
-      envelopes.push(signal.aborted ? undefined : await this.refreshOne(config, source, signal, force))
+      envelopes.push(signal.aborted ? undefined : await this.refreshOne(config, source, signal, force, loaded))
     }
 
     return this.snapshot(config, envelopes)
@@ -163,8 +182,11 @@ export class CatalogStore {
     source: SourceId,
     signal: AbortSignal,
     force: boolean,
+    loaded: Map<string, CachedEnvelope> | undefined,
   ): Promise<CachedEnvelope | undefined> {
-    const cached = readCache(config, source)
+    const path = cachePath(config, source)
+    // Only cache hits are reused; misses re-check disk in case another process populated the file meanwhile
+    const cached = loaded?.get(path) ?? readCache(path, source)
     // Jitter keeps several Pi processes on one machine from expiring together
     const ttl = config.cache.ttlMs * (0.9 + Math.random() * 0.2)
     if (!force && cached !== undefined && Date.now() - cached.fetchedAt < ttl) {
@@ -185,12 +207,12 @@ export class CatalogStore {
         }
         envelope = { ...cached, fetchedAt: Date.now() }
       } else {
-        const { entries, vendors } = SOURCES[source].normalize(fetched.body)
+        const { entries, vendors } = catalogSources[source].normalize(fetched.body)
         if (entries.length === 0) {
           throw new Error('catalog contained no usable models')
         }
         envelope = {
-          version: CACHE_VERSION,
+          version: cacheVersion,
           source,
           etag: fetched.etag,
           lastModified: fetched.lastModified,

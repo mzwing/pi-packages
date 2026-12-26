@@ -1,8 +1,8 @@
-import { DEFAULTS_ENTRY } from '../config/config.js'
+import { defaultsEntry } from '../config/config.js'
 
-/** A rule list with the preset's built-in entries spliced in where `DEFAULTS_ENTRY` stands */
+/** A rule list with the preset's built-in entries spliced in where `defaultsEntry` stands */
 export function expandRules(entries: readonly string[], builtIns: readonly string[]): string[] {
-  return entries.flatMap(entry => (entry === DEFAULTS_ENTRY ? builtIns : [entry]))
+  return entries.flatMap(entry => (entry === defaultsEntry ? builtIns : [entry]))
 }
 
 /** One bullet per rule, a multi-line rule indented under its own */

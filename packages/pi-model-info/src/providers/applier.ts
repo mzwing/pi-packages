@@ -1,5 +1,7 @@
 import type { CatalogSnapshot } from '../catalog/store.js'
-import type { ChatModelConfig, Resolution, ResolvedConfig, ResolvedProvider, SnapshotModel } from '../types.js'
+import type { ResolvedConfig, ResolvedProvider } from '../config.js'
+import type { ChatModelConfig, SnapshotModel } from '../metadata/merge.js'
+import type { Resolution } from '../metadata/resolver.js'
 import type { UserAuthoredMap } from './models-json.js'
 import type { AnyModel, Api, Model, Provider } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ModelRegistry, ProviderConfig, ProviderModelConfig } from '@earendil-works/pi-coding-agent'
@@ -9,11 +11,11 @@ import { describeError, warn } from '../util.js'
 import { readUserAuthoredFields } from './models-json.js'
 
 // Global, so a `/reload`, which loads a fresh module instance, still recognises what an earlier one installed
-const WRAPPED = Symbol.for('@mzwing/pi-model-info.wrapped-provider')
-const DECORATED = Symbol.for('@mzwing/pi-model-info.refresh-decorator')
+const wrappedProviderSymbol = Symbol.for('@mzwing/pi-model-info.wrapped-provider')
+const refreshDecoratorSymbol = Symbol.for('@mzwing/pi-model-info.refresh-decorator')
 
 /** Pi keys virtual models on this api but does not export its `isVirtualModel` */
-const VIRTUAL_API = 'pi-virtual'
+const virtualApi = 'pi-virtual'
 
 type PiModel = Model<Api>
 type RefreshModels = NonNullable<ProviderConfig['refreshModels']>
@@ -58,11 +60,11 @@ interface Tracked {
 }
 
 interface Wrapped {
-  [WRAPPED]: Provider
+  [wrappedProviderSymbol]: Provider
 }
 
 interface Decorated {
-  [DECORATED]: RefreshModels
+  [refreshDecoratorSymbol]: RefreshModels
 }
 
 /** Pi declares `refreshModels` as a method; reading it as a property keeps it a value */
@@ -77,7 +79,7 @@ function isChat<T extends { type?: string | undefined }>(model: T): model is Ext
 
 /** A virtual model only routes to physical ones, and Pi layers the registered ones back over any list */
 function chatModels(provider: Provider): PiModel[] {
-  return provider.getModels().filter(model => model.api !== VIRTUAL_API)
+  return provider.getModels().filter(model => model.api !== virtualApi)
 }
 
 /** A registered list replaces every model type, so image and classifier models ride along untouched */
@@ -103,10 +105,16 @@ function toSnapshot(
 }
 
 function sameIds(live: readonly SnapshotModel[], registered: readonly ProviderModelConfig[]): boolean {
-  const chat = registered.filter(model => isChat(model))
-  const ids = new Set(chat.map(model => model.id))
+  const registeredChatIds = new Set<string>()
+  let chatCount = 0
+  for (const model of registered) {
+    if (isChat(model)) {
+      chatCount += 1
+      registeredChatIds.add(model.id)
+    }
+  }
 
-  return live.length === chat.length && live.every(model => ids.has(model.id))
+  return live.length === chatCount && live.every(model => registeredChatIds.has(model.id))
 }
 
 function isSolelyOurs(stored: object | undefined, models: ProviderModelConfig[]): boolean {
@@ -205,19 +213,19 @@ export class ProviderApplier {
 
       return
     }
-    if (native !== undefined && !(WRAPPED in native)) {
+    if (native !== undefined && !(wrappedProviderSymbol in native)) {
       // registerProvider drops a native registration, so completing this provider would delete it
       this.skip(provider.id, 'another extension registered a native provider for this id')
 
       return
     }
     // Our wrapper is the outermost layer Pi hands back, so a later pass re-derives from what it wraps
-    const pristine = native === undefined ? live : (native as Provider & Wrapped)[WRAPPED]
+    const pristine = native === undefined ? live : (native as Provider & Wrapped)[wrappedProviderSymbol]
     const registered = registry.getRegisteredProviderConfig(provider.id)
 
     if (registered === undefined && pristine.refreshModels !== undefined && !this.authored.has(provider.id)) {
       this.track(provider, { strategy: 'native', snapshot: [], others: [] })
-      if (this.wrappers.get(provider.id)?.[WRAPPED] !== pristine) {
+      if (this.wrappers.get(provider.id)?.[wrappedProviderSymbol] !== pristine) {
         this.wrappers.set(provider.id, this.wrap(provider.id, pristine))
       }
 
@@ -234,7 +242,7 @@ export class ProviderApplier {
     const siblingRefresh = (registered as RefreshCapable | undefined)?.refreshModels
     if (siblingRefresh !== undefined) {
       // After a `/reload` the sibling's slot holds our own decorator, which must not be decorated again
-      const original = (siblingRefresh as Partial<Decorated>)[DECORATED] ?? siblingRefresh
+      const original = (siblingRefresh as Partial<Decorated>)[refreshDecoratorSymbol] ?? siblingRefresh
       this.track(provider, {
         strategy: 'decorate',
         snapshot,
@@ -346,7 +354,7 @@ export class ProviderApplier {
       }
     }
 
-    const wrapper: Provider & Wrapped = { ...pristine, [WRAPPED]: pristine, getModels }
+    const wrapper: Provider & Wrapped = { ...pristine, [wrappedProviderSymbol]: pristine, getModels }
     // Pi's typed reads, `getModelsOfType()` and `getAllAvailable()` among them, list through this instead
     if (pristine.getAllModels !== undefined) {
       wrapper.getAllModels = () => [...getModels(), ...passthroughModels(pristine)]
@@ -424,7 +432,7 @@ export class ProviderApplier {
       return models
     }
 
-    return Object.assign(decorated, { [DECORATED]: original })
+    return Object.assign(decorated, { [refreshDecoratorSymbol]: original })
   }
 
   /**
@@ -437,7 +445,7 @@ export class ProviderApplier {
         continue
       }
       const native = registry.getRegisteredNativeProvider(providerId)
-      if (native === undefined || !(WRAPPED in native)) {
+      if (native === undefined || !(wrappedProviderSymbol in native)) {
         this.wrappers.delete(providerId)
       } else if (registry.getRegisteredProviderConfig(providerId) === undefined) {
         // unregisterProvider drops the whole entry, so it is only safe while ours is the only one

@@ -4,21 +4,20 @@
 //   pnpm sync:claude-code-policy [--pin]
 //
 // Exits non-zero when the version or a rule label moved; a reworded rule shows only as a new version. Pin only after
-// porting: POLICY_REVISION goes into the permission review log, so a pin that outruns the text is a false audit record
+// porting: policyRevision goes into the permission review log, so a pin that outruns the text is a false audit record
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { PI_ADAPTATION_REVISION, UPSTREAM_LABELS, UPSTREAM_VERSION } from '../src/presets/claude-code/upstream.ts'
+import { piAdaptationRevision, upstreamLabels, upstreamVersion } from '../src/presets/claude-code/upstream.ts'
 
-type RuleList = keyof typeof UPSTREAM_LABELS
+type RuleList = keyof typeof upstreamLabels
 
-const MANIFEST_PATH = fileURLToPath(new URL('../src/presets/claude-code/upstream.ts', import.meta.url))
-const RULE_LISTS: RuleList[] = ['environment', 'allow', 'soft_deny', 'hard_deny']
+const manifestPath = fileURLToPath(new URL('../src/presets/claude-code/upstream.ts', import.meta.url))
+const ruleLists: RuleList[] = ['environment', 'allow', 'soft_deny', 'hard_deny']
 // The repository formatter's line width
-const PRINT_WIDTH = 120
-const LABEL_END = /[[:]/
+const printWidth = 120
 
 const { values } = parseArgs({
   // pnpm forwards the `--` of `pnpm sync:claude-code-policy -- --pin`, after which parseArgs would ignore the flag
@@ -34,7 +33,12 @@ function claude(...args: string[]): string {
 
 /** A rule's name: its first line up to the consent note or the description, without Markdown emphasis */
 function label(rule: string): string {
-  return (rule.split('\n', 1)[0] ?? '').replaceAll('**', '').split(LABEL_END, 1)[0]?.trim() ?? ''
+  const firstLine = (rule.split('\n', 1)[0] ?? '').replaceAll('**', '')
+  const bracket = firstLine.indexOf('[')
+  const colon = firstLine.indexOf(':')
+  const end = bracket < 0 ? colon : colon < 0 ? bracket : Math.min(bracket, colon)
+
+  return (end < 0 ? firstLine : firstLine.slice(0, end)).trim()
 }
 
 /** Laid out the way the repository's formatter would, so a pin leaves the file formatted */
@@ -43,39 +47,39 @@ function manifest(version: string, labels: Record<RuleList, string[]>): string {
     const quoted = labels[list].map(name => `'${name.replaceAll("'", String.raw`\'`)}'`)
     const inline = `  ${list}: [${quoted.join(', ')}],`
 
-    return inline.length <= PRINT_WIDTH
+    return inline.length <= printWidth
       ? `${inline}\n`
       : `  ${list}: [\n${quoted.map(name => `    ${name},\n`).join('')}  ],\n`
   }
 
-  return `// Rewritten by \`scripts/sync-claude-code-policy.ts --pin\`, which keeps \`PI_ADAPTATION_REVISION\`
+  return `// Rewritten by \`scripts/sync-claude-code-policy.ts --pin\`, which keeps \`piAdaptationRevision\`
 
 /** The Claude Code release whose auto mode the adapted text has been reconciled against */
-export const UPSTREAM_VERSION = '${version}'
+export const upstreamVersion = '${version}'
 
 /** Bumped when the adapted text changes without the upstream version moving */
-export const PI_ADAPTATION_REVISION = ${PI_ADAPTATION_REVISION}
+export const piAdaptationRevision = ${piAdaptationRevision}
 
 /** The rule labels \`claude auto-mode defaults\` printed at that release, never their text */
-export const UPSTREAM_LABELS: Record<'environment' | 'allow' | 'soft_deny' | 'hard_deny', string[]> = {
-${RULE_LISTS.map(names).join('')}}
+export const upstreamLabels: Record<'environment' | 'allow' | 'soft_deny' | 'hard_deny', string[]> = {
+${ruleLists.map(names).join('')}}
 `
 }
 
-const version = /^\S+/.exec(claude('--version').trim())?.[0] ?? ''
+const version = claude('--version').trim().split(' ', 1)[0] ?? ''
 const defaults = JSON.parse(claude('auto-mode', 'defaults')) as Record<RuleList, string[]>
-const labels = Object.fromEntries(RULE_LISTS.map(list => [list, defaults[list].map(label)])) as Record<
+const labels = Object.fromEntries(ruleLists.map(list => [list, defaults[list].map(label)])) as Record<
   RuleList,
   string[]
 >
 
-console.log(`pinned     ${UPSTREAM_VERSION}`)
+console.log(`pinned     ${upstreamVersion}`)
 console.log(`installed  ${version}\n`)
 
-let drifted = version !== UPSTREAM_VERSION
-for (const list of RULE_LISTS) {
-  const added = labels[list].filter(name => !UPSTREAM_LABELS[list].includes(name))
-  const removed = UPSTREAM_LABELS[list].filter(name => !labels[list].includes(name))
+let drifted = version !== upstreamVersion
+for (const list of ruleLists) {
+  const added = labels[list].filter(name => !upstreamLabels[list].includes(name))
+  const removed = upstreamLabels[list].filter(name => !labels[list].includes(name))
   if (added.length === 0 && removed.length === 0) {
     console.log(`${list}: same labels`)
     continue
@@ -103,6 +107,6 @@ if (!values.pin) {
   process.exit(1)
 }
 
-writeFileSync(MANIFEST_PATH, manifest(version, labels))
+writeFileSync(manifestPath, manifest(version, labels))
 console.log(`\nPinned ${version} in src/presets/claude-code/upstream.ts.`)
-console.log('Bump PI_ADAPTATION_REVISION too if you reworded anything Pi-specific.')
+console.log('Bump piAdaptationRevision too if you reworded anything Pi-specific.')

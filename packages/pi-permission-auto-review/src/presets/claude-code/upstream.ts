@@ -1,13 +1,13 @@
-// Rewritten by `scripts/sync-claude-code-policy.ts --pin`, which keeps `PI_ADAPTATION_REVISION`
+// Rewritten by `scripts/sync-claude-code-policy.ts --pin`, which keeps `piAdaptationRevision`
 
 /** The Claude Code release whose auto mode the adapted text has been reconciled against */
-export const UPSTREAM_VERSION = '2.1.314'
+export const upstreamVersion = '2.1.314'
 
 /** Bumped when the adapted text changes without the upstream version moving */
-export const PI_ADAPTATION_REVISION = 2
+export const piAdaptationRevision = 2
 
 /** The rule labels `claude auto-mode defaults` printed at that release, never their text */
-export const UPSTREAM_LABELS: Record<'environment' | 'allow' | 'soft_deny' | 'hard_deny', string[]> = {
+export const upstreamLabels: Record<'environment' | 'allow' | 'soft_deny' | 'hard_deny', string[]> = {
   environment: [
     'Organization',
     'Primary use of Claude Code',

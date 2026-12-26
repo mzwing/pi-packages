@@ -5,17 +5,17 @@ import type { AgentBeforeSettleEventResult, ExtensionAPI, TurnEndEventResult } f
 import { defineTool } from '@earendil-works/pi-coding-agent'
 import { sendMail } from '@mzwing/pi-session-hub/api'
 import { Type } from 'typebox'
-import { WRAP_UP_TURNS } from '../sessions/children.js'
+import { wrapUpTurns } from '../sessions/children.js'
 import { requireRole } from '../sessions/runtime.js'
 import { readState, updateState } from '../tasks/store.js'
 import { claimedRoot, focusOf, logEvent } from '../tasks/task.js'
 import { nonBlank, textResult } from '../tooling.js'
 import { handoffDuePrompt, nudgePrompt } from './prompts.js'
 
-const MAX_NUDGES = 3
+const maxNudges = 3
 // A session that ran none of these has moved nothing on, so it has nothing to hand over
-const WORK_TOOLS = new Set(['task_develop', 'task_review', 'task_subtask'])
-const NOTE = Type.String({
+const workTools = new Set(['task_develop', 'task_review', 'task_subtask'])
+const noteSchema = Type.String({
   pattern: '\\S',
   maxLength: 2_000,
   description: 'What is done, what remains, and the decisions taken with their reasons',
@@ -79,7 +79,7 @@ export function registerExecutor(pi: ExtensionAPI, host: Host): void {
       label: 'Note',
       description:
         "Keep a note on your current task for whoever works it next: what is done, what remains, and the decisions taken with their reasons. It replaces the task's previous note, and stops being carried once the task is finished.",
-      parameters: Type.Object({ note: NOTE }),
+      parameters: Type.Object({ note: noteSchema }),
       defaultActive: false,
       async execute(_toolCallId, params) {
         const runtime = requireRole(host.runtime(), 'executor')
@@ -101,7 +101,7 @@ export function registerExecutor(pi: ExtensionAPI, host: Host): void {
       label: 'Hand off',
       description:
         "End this session and hand your task to a fresh executor session, which starts from the task board and the notes. Use it when this session has grown long or muddled. The note replaces your current task's note.",
-      parameters: Type.Object({ note: NOTE }),
+      parameters: Type.Object({ note: noteSchema }),
       defaultActive: false,
       async execute(_toolCallId, params) {
         const runtime = requireRole(host.runtime(), 'executor')
@@ -144,7 +144,7 @@ export function registerExecutor(pi: ExtensionAPI, host: Host): void {
   )
 
   pi.on('tool_execution_end', event => {
-    if (WORK_TOOLS.has(event.toolName) && !event.isError) {
+    if (workTools.has(event.toolName) && !event.isError) {
       worked = true
     }
   })
@@ -157,13 +157,13 @@ export function registerExecutor(pi: ExtensionAPI, host: Host): void {
     turns += 1
     const state = readState(runtime.store)
     const { maxTurns } = state.config.roles.executor
-    if (turns === maxTurns - WRAP_UP_TURNS && workingRoot(state, runtime.sessionId) !== undefined) {
+    if (turns === maxTurns - wrapUpTurns && workingRoot(state, runtime.sessionId) !== undefined) {
       return {
         entries: [
           {
             type: 'custom_message',
             customType: 'pi-task-governor:nudge',
-            content: handoffDuePrompt(WRAP_UP_TURNS),
+            content: handoffDuePrompt(wrapUpTurns),
             display: true,
           },
         ],
@@ -190,7 +190,7 @@ export function registerExecutor(pi: ExtensionAPI, host: Host): void {
   // replaces the session
   pi.on('agent_before_settle', (event): AgentBeforeSettleEventResult | undefined => {
     const runtime = host.runtime()
-    if (runtime?.role !== 'executor' || event.outcome !== 'completed' || nudges === MAX_NUDGES) {
+    if (runtime?.role !== 'executor' || event.outcome !== 'completed' || nudges === maxNudges) {
       return undefined
     }
     const state = readState(runtime.store)

@@ -1,12 +1,12 @@
-// Read by `scripts/sync-guardian-policy.ts`, which rewrites the `UPSTREAM_REVISION` literal in place on `--pin`
-export const UPSTREAM_REPO = 'openai/codex'
+// Read by `scripts/sync-guardian-policy.ts`, which rewrites the `upstreamRevision` literal in place on `--pin`
+export const upstreamRepo = 'openai/codex'
 // Moved here by openai/codex#46026, and by #41477 before that. The commits API does not follow renames, so a
 // `--ref` older than the latest move resolves nothing
-export const UPSTREAM_DIRECTORY = 'codex-rs/prompts/templates/guardian'
-export const UPSTREAM_FILES = ['policy_template.md', 'policy.md'] as const
+export const upstreamDirectory = 'codex-rs/prompts/templates/guardian'
+export const upstreamFiles = ['policy_template.md', 'policy.md'] as const
 
-/** The newest upstream commit touching `UPSTREAM_FILES` that the adapted text has been reconciled against */
-export const UPSTREAM_REVISION = 'e54a5713caf331f42a6eef0166186df5f7563c29'
+/** The newest upstream commit touching `upstreamFiles` that the adapted text has been reconciled against */
+export const upstreamRevision = 'e54a5713caf331f42a6eef0166186df5f7563c29'
 
 /** Bumped when the adapted text changes without the upstream revision moving */
-export const PI_ADAPTATION_REVISION = 3
+export const piAdaptationRevision = 3

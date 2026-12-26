@@ -1,8 +1,10 @@
 import type { AutoReviewConfig, AutoReviewConfigFile } from './config.js'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
-import { CONFIG_SCHEMA_URL, EXTENSION_ID, mergeConfig, parseConfigFile, validateConfigFile } from './config.js'
+import { configSchemaUrl, extensionId, mergeConfig, parseConfigFile, validateConfigFile } from './config.js'
 
 export type ConfigScope = 'global' | 'project'
 
@@ -18,14 +20,14 @@ export interface LoadConfigResult {
 
 export type ConfigMutationResult = { ok: true; loadResult: LoadConfigResult } | { ok: false; message: string }
 
-function describeError(error: unknown): string {
+export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 export function configPath(cwd: string, scope: ConfigScope): string {
   return scope === 'global'
-    ? join(getAgentDir(), 'extensions', EXTENSION_ID, 'config.json')
-    : join(cwd, '.pi', 'extensions', EXTENSION_ID, 'config.json')
+    ? join(getAgentDir(), 'extensions', extensionId, 'config.json')
+    : join(cwd, '.pi', 'extensions', extensionId, 'config.json')
 }
 
 function readSource(path: string): string | undefined {
@@ -104,7 +106,7 @@ export function saveScope(
     return { ok: false, message: `${snapshot.path}: ${validated.issue}` }
   }
 
-  const { $schema = CONFIG_SCHEMA_URL, ...fields } = validated.config
+  const { $schema = configSchemaUrl, ...fields } = validated.config
   const config = { $schema, ...fields }
   const source = `${JSON.stringify(config, null, 2)}\n`
   const replacement: ScopeSnapshot = { ...snapshot, source, config }
@@ -118,7 +120,7 @@ export function saveScope(
     return { ok: false, message: conflict }
   }
 
-  const temporary = `${snapshot.path}.tmp`
+  const temporary = `${snapshot.path}.${process.pid}.${randomUUID()}.tmp`
   try {
     mkdirSync(dirname(snapshot.path), { recursive: true })
     writeFileSync(temporary, source, 'utf8')

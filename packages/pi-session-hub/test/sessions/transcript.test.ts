@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readTranscript } from '../../src/sessions/transcript.js'
 
-const ENTRIES = [
+const sampleEntries = [
   { type: 'session', version: 3, id: 'abc', timestamp: '2026-10-06T00:00:00.000Z', cwd: '/project' },
   { type: 'model_change', id: 'e0', parentId: null, timestamp: '', provider: 'faux', modelId: 'faux-1' },
   {
@@ -61,7 +61,7 @@ describe('transcript', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'pi-session-hub-'))
     file = join(root, 'session.jsonl')
-    writeFileSync(file, `${ENTRIES.map(entry => JSON.stringify(entry)).join('\n')}\n{"type":"mess`)
+    writeFileSync(file, `${sampleEntries.map(entry => JSON.stringify(entry)).join('\n')}\n{"type":"mess`)
   })
   afterEach(() => {
     rmSync(root, { recursive: true, force: true })
@@ -81,5 +81,6 @@ describe('transcript', () => {
     expect(readTranscript(file, { last: 2, tools: true })).toBe(
       ['read result: export function parse() {}', '[session-hub:message] Message from session "boss"'].join('\n\n'),
     )
+    expect(readTranscript(file, { last: 0, tools: true })).toBe('')
   })
 })

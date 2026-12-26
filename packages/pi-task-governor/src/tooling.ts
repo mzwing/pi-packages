@@ -15,7 +15,3 @@ export function textResult(text: string): { content: { type: 'text'; text: strin
 export function nonBlank(description: string): TString {
   return Type.String({ pattern: '\\S', description })
 }
-
-export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}

@@ -65,7 +65,8 @@ function resolveModel(ctx: ExtensionContext, configured: string | undefined): Ex
     return ctx.model
   }
   const separator = configured.indexOf('/')
-  const model = ctx.modelRegistry.find(configured.slice(0, separator), configured.slice(separator + 1))
+  const model =
+    separator <= 0 ? undefined : ctx.modelRegistry.find(configured.slice(0, separator), configured.slice(separator + 1))
   if (model === undefined) {
     throw new Error(`The configured model ${configured} is not available.`)
   }

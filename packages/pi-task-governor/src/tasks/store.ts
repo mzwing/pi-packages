@@ -1,4 +1,4 @@
-import type { GovernorConfig } from '../config.js'
+import type { GovernorConfig, RuntimePresetState } from '../config.js'
 import type { State } from './task.js'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -156,11 +156,16 @@ export function updateState<T>(store: string, change: (state: State) => T): T {
   })
 }
 
-export function initStore(store: string, config: GovernorConfig): void {
+export function initStore(
+  store: string,
+  config: GovernorConfig,
+  baseConfig?: GovernorConfig,
+  presetState?: RuntimePresetState,
+): void {
   mkdirSync(store, { recursive: true })
   withLock(store, () => {
     if (!storeExists(store)) {
-      writeJsonAtomic(statePath(store), emptyState(config))
+      writeJsonAtomic(statePath(store), emptyState(config, baseConfig, presetState))
     }
   })
 }

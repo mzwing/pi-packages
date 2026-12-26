@@ -22,6 +22,20 @@
       "minLength": 1,
       "default": "main"
     },
+    "preset": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": ["list", "show", "switch", "clear", "reset", "role"]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "roles": {
       "type": "object",
       "properties": {
@@ -29,8 +43,15 @@
           "type": "object",
           "properties": {
             "instructions": {
-              "type": "string",
-              "minLength": 1
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "maxTurns": {
               "type": "integer",
@@ -47,22 +68,43 @@
           "type": "object",
           "properties": {
             "instructions": {
-              "type": "string",
-              "minLength": 1
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 3
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thinking": {
+              "anyOf": [
+                {
+                  "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "maxTurns": {
               "type": "integer",
               "minimum": 2,
               "maximum": 9007199254740991,
               "default": 100
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "thinking": {
-              "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-              "type": "string"
             }
           },
           "required": [],
@@ -73,22 +115,43 @@
           "type": "object",
           "properties": {
             "instructions": {
-              "type": "string",
-              "minLength": 1
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 3
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thinking": {
+              "anyOf": [
+                {
+                  "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "maxTurns": {
               "type": "integer",
               "minimum": 2,
               "maximum": 9007199254740991,
               "default": 100
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "thinking": {
-              "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-              "type": "string"
             }
           },
           "required": [],
@@ -99,22 +162,43 @@
           "type": "object",
           "properties": {
             "instructions": {
-              "type": "string",
-              "minLength": 1
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 3
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thinking": {
+              "anyOf": [
+                {
+                  "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "maxTurns": {
               "type": "integer",
               "minimum": 2,
               "maximum": 9007199254740991,
               "default": 40
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
-            },
-            "thinking": {
-              "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-              "type": "string"
             }
           },
           "required": [],
@@ -124,6 +208,164 @@
       },
       "required": [],
       "additionalProperties": false,
+      "default": {}
+    },
+    "presets": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "not": {
+          "enum": ["list", "show", "switch", "clear", "reset", "role"]
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "maxExecutors": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "executor": {
+            "type": "object",
+            "properties": {
+              "instructions": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxTurns": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 9007199254740991
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 3
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "thinking": {
+                "anyOf": [
+                  {
+                    "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "developer": {
+            "type": "object",
+            "properties": {
+              "instructions": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxTurns": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 9007199254740991
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 3
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "thinking": {
+                "anyOf": [
+                  {
+                    "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "reviewer": {
+            "type": "object",
+            "properties": {
+              "instructions": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maxTurns": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 9007199254740991
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 3
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "thinking": {
+                "anyOf": [
+                  {
+                    "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
       "default": {}
     },
     "env": {

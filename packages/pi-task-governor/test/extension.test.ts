@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs'
 import process from 'node:process'
+import { spawnSession } from '@mzwing/pi-session-hub/api'
 import { describe, expect, it, vi } from 'vitest'
+import { configPaths } from '../src/config.js'
 import { readState, storeDirectory, updateState } from '../src/tasks/store.js'
 import { claimRoot, declareRoot } from '../src/tasks/task.js'
-import { deadPid, parserSpec, signedOff, useWorkspace } from './helpers.js'
+import { deadPid, parserSpec, signedOff, useWorkspace, writeJson } from './helpers.js'
 import { loadGovernor } from './pi.js'
 
 vi.mock(import('@mzwing/pi-session-hub/api'), async importOriginal => ({
@@ -221,6 +223,18 @@ describe('governor extension', () => {
     })
 
     updateState(storeDirectory(workspace.repo), state => {
+      state.lease = { sessionId: 'boss', pid: process.ppid }
+    })
+    const sameIdOtherPid = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
+    await sameIdOtherPid.start()
+    await sameIdOtherPid.command('coordinate')
+    expect(sameIdOtherPid.notices.at(-1)).toEqual({
+      message: 'Session boss already coordinates this repository.',
+      type: 'error',
+    })
+    expect(readState(storeDirectory(workspace.repo)).lease).toEqual({ sessionId: 'boss', pid: process.ppid })
+
+    updateState(storeDirectory(workspace.repo), state => {
       state.lease = { sessionId: 'boss', pid: deadPid }
     })
     const resumed = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
@@ -244,7 +258,6 @@ describe('governor extension', () => {
     expect(readState(storeDirectory(workspace.repo)).lease).toEqual({ sessionId: 'fresh', pid: process.pid })
     expect(fresh.active()).toContain('task_answer')
   })
-
   it('lets an RPC session coordinate, pause and resume with notices, and reclaim leases while blocking json mode', async () => {
     const rpc = loadGovernor({ cwd: workspace.repo, sessionId: 'rpc-boss', mode: 'rpc' })
     await rpc.start()
@@ -287,5 +300,158 @@ describe('governor extension', () => {
     await rpcHandoff.start()
     expect(readState(store).lease).toEqual({ sessionId: 'rpc-fresh', pid: process.pid })
     expect(rpcHandoff.active()).toContain('task_answer')
+  })
+
+  it('preserves preset state across handoff and drops only a removed preset on resume', async () => {
+    const configPath = configPaths(workspace.repo).project
+    writeJson(configPath, {
+      preset: 'fast',
+      roles: {
+        executor: { model: 'anthropic/claude-sonnet-4-5', thinking: 'medium' },
+      },
+      presets: {
+        fast: { executor: { thinking: 'low' } },
+        sensitive: { executor: { model: 'anthropic/claude-opus-4-6', thinking: 'high' } },
+      },
+    })
+    const governor = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
+    await governor.start()
+    await governor.command('coordinate sensitive')
+    await governor.command('preset role executor thinking xhigh')
+
+    const store = storeDirectory(workspace.repo)
+    updateState(store, state => {
+      state.lease = { sessionId: 'boss', pid: deadPid }
+    })
+    const resumed = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
+    await resumed.start()
+    await resumed.command('coordinate')
+    expect(readState(store).presetState).toEqual({
+      activePreset: 'sensitive',
+      roleOverrides: { executor: { thinking: 'xhigh' } },
+    })
+    expect(resumed.statuses.at(-1)).toBe('governor 0/3 · preset sensitive (modified)')
+
+    updateState(store, state => {
+      state.lease!.handoff = true
+    })
+    const fresh = loadGovernor({ cwd: workspace.repo, sessionId: 'fresh' })
+    await fresh.start()
+    expect(fresh.statuses.at(-1)).toBe('governor 0/3 · preset sensitive (modified)')
+
+    writeJson(configPath, {
+      roles: {
+        executor: { model: 'anthropic/claude-sonnet-4-5', thinking: 'medium' },
+      },
+      presets: {
+        fast: { executor: { thinking: 'low' } },
+      },
+    })
+    updateState(store, state => {
+      state.lease = { sessionId: 'fresh', pid: deadPid }
+    })
+    const next = loadGovernor({ cwd: workspace.repo, sessionId: 'next' })
+    await next.start()
+    await next.command('coordinate')
+    expect(readState(store).presetState).toEqual({ roleOverrides: { executor: { thinking: 'xhigh' } } })
+    expect(readState(store).config.roles.executor).toMatchObject({
+      model: 'anthropic/claude-sonnet-4-5',
+      thinking: 'xhigh',
+    })
+    expect(next.statuses.at(-1)).toBe('governor 0/3 · roles modified')
+  })
+
+  it('drops persisted project settings when resuming a coordinator after trust is revoked', async () => {
+    writeJson(configPaths(workspace.repo).project, {
+      env: { setup: ['echo untrusted'] },
+      roles: {
+        executor: { instructions: 'Untrusted instructions', model: 'untrusted/model' },
+      },
+      presets: {
+        projectOnly: { executor: { model: 'untrusted/preset-model', thinking: 'max' } },
+      },
+    })
+    const governor = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
+    await governor.start()
+    await governor.command('coordinate projectOnly')
+
+    const store = storeDirectory(workspace.repo)
+    updateState(store, state => {
+      state.lease = { sessionId: 'boss', pid: deadPid }
+    })
+    const untrusted = loadGovernor({ cwd: workspace.repo, sessionId: 'boss', projectTrusted: false })
+    await untrusted.start()
+
+    const state = readState(store)
+    expect(state.config.env.setup).toEqual([])
+    expect(state.config.roles.executor.instructions).toBeUndefined()
+    expect(state.config.roles.executor.model).toBeUndefined()
+    expect(state.presetState).toBeUndefined()
+    expect(state.paused).toBe(false)
+
+    writeJson(configPaths(workspace.repo).global, { maxExecutors: 1, preset: 'projectOnly' })
+    updateState(store, current => {
+      current.lease = { sessionId: 'boss', pid: deadPid }
+    })
+    const untrustedWithGlobalIssue = loadGovernor({ cwd: workspace.repo, sessionId: 'boss', projectTrusted: false })
+    await untrustedWithGlobalIssue.start()
+
+    expect(readState(store).paused).toBe(true)
+    expect(untrustedWithGlobalIssue.notices).toHaveLength(1)
+    expect(untrustedWithGlobalIssue.notices[0]?.type).toBe('warning')
+    expect(untrustedWithGlobalIssue.notices[0]?.message).toContain('paused scheduling')
+  })
+
+  it('launches executors with the live effective model and thinking', async () => {
+    const mockSpawn = vi.mocked(spawnSession)
+    mockSpawn.mockClear()
+    writeJson(configPaths(workspace.repo).project, {
+      roles: {
+        executor: { model: 'anthropic/claude-sonnet-4-5', thinking: 'medium' },
+      },
+      presets: {
+        sensitive: { executor: { model: 'anthropic/claude-opus-4-6', thinking: 'high' } },
+      },
+    })
+    const governor = loadGovernor({ cwd: workspace.repo, sessionId: 'boss' })
+    await governor.start()
+    await governor.command('coordinate sensitive')
+    await governor.command('preset role executor thinking xhigh')
+    await governor.tool('task_declare', parserSpec)
+
+    const store = storeDirectory(workspace.repo)
+    await vi.waitFor(
+      () => {
+        expect(mockSpawn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'T1 executor: Fix the parser',
+            model: 'anthropic/claude-opus-4-6',
+            thinking: 'xhigh',
+          }),
+        )
+        expect(readState(store).tasks['T1']?.claim?.pid).toBe(process.pid)
+      },
+      { timeout: 5000 },
+    )
+
+    await governor.command('pause')
+    await governor.command('preset role executor openai/gpt-5:low')
+    await governor.tool('task_declare', parserSpec)
+    // Drain the paused tick's finally before resuming to avoid the pre-existing scheduler lost wakeup
+    await new Promise<void>(resolve => setImmediate(resolve))
+    await governor.command('resume')
+    await vi.waitFor(
+      () => {
+        expect(mockSpawn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'T2 executor: Fix the parser',
+            model: 'openai/gpt-5',
+            thinking: 'low',
+          }),
+        )
+        expect(readState(store).tasks['T2']?.claim?.pid).toBe(process.pid)
+      },
+      { timeout: 5000 },
+    )
   })
 })

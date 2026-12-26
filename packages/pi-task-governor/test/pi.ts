@@ -4,7 +4,12 @@ import { vi } from 'vitest'
 import taskGovernor from '../src/index.js'
 
 type Handler = (event: unknown, context: unknown) => unknown
+interface CompletionItem {
+  value: string
+  label: string
+}
 interface Command {
+  getArgumentCompletions?: (prefix: string) => CompletionItem[] | null | Promise<CompletionItem[] | null>
   handler: (args: string, context: unknown) => Promise<void>
 }
 
@@ -15,18 +20,25 @@ export interface SessionOptions {
   hasUI?: boolean
   /** Value of the --governor-store flag, as an executor is started with */
   store?: string
+  selectResponses?: (string | undefined)[]
+  inputResponses?: (string | undefined)[]
+  models?: { provider: string; id: string }[]
+  projectTrusted?: boolean
 }
 
 export interface Governor {
   notices: { message: string; type: string }[]
   statuses: (string | undefined)[]
   sent: { message: { content: string }; options: unknown }[]
+  selectCalls: { title: string; options: string[] }[]
+  inputCalls: { title: string; placeholder: string | undefined }[]
   abort: Mock<() => void>
   tools: Map<string, ToolDefinition>
   active: () => string[]
   emit: (name: string, event?: unknown) => Promise<unknown[]>
   start: () => Promise<unknown[]>
   command: (args: string) => Promise<void>
+  completions: (prefix: string) => Promise<CompletionItem[] | null>
   tool: (name: string, params: object) => Promise<AgentToolResult<unknown>>
 }
 
@@ -40,6 +52,10 @@ export function loadGovernor(options: SessionOptions): Governor {
   const notices: { message: string; type: string }[] = []
   const statuses: (string | undefined)[] = []
   const sent: { message: { content: string }; options: unknown }[] = []
+  const selectCalls: { title: string; options: string[] }[] = []
+  const inputCalls: { title: string; placeholder: string | undefined }[] = []
+  const selectQueue = [...(options.selectResponses ?? [])]
+  const inputQueue = [...(options.inputResponses ?? [])]
   const abort = vi.fn<() => void>()
   const mode = options.mode ?? 'tui'
   const context = {
@@ -50,13 +66,26 @@ export function loadGovernor(options: SessionOptions): Governor {
     ui: {
       notify: (message: string, type: string) => notices.push({ message, type }),
       setStatus: (_key: string, text: string | undefined) => statuses.push(text),
+      select: async (title: string, choices: string[]) => {
+        selectCalls.push({ title, options: choices })
+
+        return selectQueue.shift()
+      },
+      input: async (title: string, placeholder?: string) => {
+        inputCalls.push({ title, placeholder })
+
+        return inputQueue.shift()
+      },
     },
     sessionManager: {
       getSessionId: () => options.sessionId,
       getSessionFile: () => undefined,
     },
     model: undefined,
-    isProjectTrusted: () => true,
+    modelRegistry: {
+      getAll: () => options.models ?? [],
+    },
+    isProjectTrusted: () => options.projectTrusted ?? true,
   }
   const pi = {
     on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
@@ -88,12 +117,15 @@ export function loadGovernor(options: SessionOptions): Governor {
     notices,
     statuses,
     sent,
+    selectCalls,
+    inputCalls,
     abort,
     tools,
     active: () => active,
     emit,
     start: async () => emit('session_start', { reason: 'startup' }),
     command: async (args: string) => commands.get('governor')!.handler(args, context),
+    completions: async (prefix: string) => (await commands.get('governor')!.getArgumentCompletions?.(prefix)) ?? null,
     tool: async (name: string, params: object) =>
       tools.get(name)!.execute('call', params, undefined, undefined, context as never),
   }

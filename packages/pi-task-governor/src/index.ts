@@ -1,3 +1,4 @@
+import type { RuntimePresetState } from './config.js'
 import type { Runtime } from './sessions/runtime.js'
 import type { State } from './tasks/task.js'
 import type {
@@ -6,11 +7,26 @@ import type {
   ExtensionContext,
   ExtensionUIContext,
 } from '@earendil-works/pi-coding-agent'
+import { statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import process from 'node:process'
 import { mailEvent } from '@mzwing/pi-session-hub/api'
-import { describeError, extensionId } from './config.js'
-import { activateCoordinatorTools, coordinate, registerCoordinatorTools, renderBoard } from './roles/coordinator.js'
+import {
+  activePresetName,
+  configPaths,
+  describeError,
+  extensionId,
+  hasRoleOverrides,
+  loadConfig,
+  resolveEffectiveConfig,
+} from './config.js'
+import {
+  activateCoordinatorTools,
+  coordinate,
+  preservePresetState,
+  registerCoordinatorTools,
+  renderBoard,
+} from './roles/coordinator.js'
 import { registerDeclareTools } from './roles/declare.js'
 import { announceExit, registerExecutor } from './roles/executor.js'
 import { handoffMessage, roleSection } from './roles/prompts.js'
@@ -22,19 +38,10 @@ import { requireRole, resumesLease } from './sessions/runtime.js'
 import { createScheduler, executorStatus, storeFlagName } from './tasks/scheduler.js'
 import { findRepoRoot, readState, storeDirectory, storeExists, updateState } from './tasks/store.js'
 import { claimedRoot, isOpen, waitsFor } from './tasks/task.js'
+import { buildGovernorCompletions, governorSubcommands, handlePresetCommand, splitWords } from './ui/preset.js'
 import { loadEnvironment } from './workspace/env.js'
 
-const subcommands = ['coordinate', 'pause', 'resume', 'unlock', 'handoff']
 const defaultUnlockMinutes = 30
-
-function wordEnd(text: string): number {
-  let index = 0
-  while (index < text.length && text[index]!.trim() !== '') {
-    index += 1
-  }
-
-  return index
-}
 
 function statusText(state: State): string {
   let active = 0
@@ -76,7 +83,17 @@ function statusText(state: State): string {
       }
     }
   }
+  const base = state.baseConfig ?? state.config
+  const preset = activePresetName(base, state.presetState)
+  const modified = hasRoleOverrides(state.presetState)
   const parts = [`governor ${active}/${state.config.maxExecutors}`]
+  if (preset !== undefined && modified) {
+    parts.push(`preset ${preset} (modified)`)
+  } else if (preset !== undefined) {
+    parts.push(`preset ${preset}`)
+  } else if (modified) {
+    parts.push('roles modified')
+  }
   if (queued > 0) {
     parts.push(`${queued} queued`)
   }
@@ -129,6 +146,7 @@ function resolveRuntime(ctx: ExtensionContext, storeFlag: string | undefined): R
     return undefined
   }
   const store = storeDirectory(repoRoot)
+  let trustIssues: string[] = []
   const coordinates =
     ctx.hasUI &&
     resumesLease(readState(store), sessionId) &&
@@ -137,19 +155,92 @@ function resolveRuntime(ctx: ExtensionContext, storeFlag: string | undefined): R
         return false
       }
       state.lease = { sessionId, pid: process.pid }
+      if (!ctx.isProjectTrusted()) {
+        // Reconcile persisted project settings once trust is revoked so queued tasks cannot run untrusted setup
+        const { config: baseConfig, issues } = loadConfig(repoRoot, false)
+        const presetState = preservePresetState(baseConfig, state.presetState)
+        state.baseConfig = baseConfig
+        if (presetState === undefined) {
+          delete state.presetState
+        } else {
+          state.presetState = presetState
+        }
+        state.config = resolveEffectiveConfig(baseConfig, presetState)
+        if (issues.length > 0) {
+          state.paused = true
+          trustIssues = issues
+        }
+      }
 
       return true
     })
+  if (trustIssues.length > 0) {
+    ctx.ui.notify(
+      `Project is untrusted and global config has issues; paused scheduling:\n${trustIssues.join('\n')}`,
+      'warning',
+    )
+  }
 
   return { store, repoRoot, sessionId, role: coordinates ? 'coordinator' : undefined, environment: {} }
+}
+
+function fileVersion(path: string): string {
+  const info = statSync(path, { throwIfNoEntry: false })
+
+  return info === undefined ? 'missing' : `${info.mtimeMs}:${info.size}`
 }
 
 export default function taskGovernor(pi: ExtensionAPI): void {
   let runtime: Runtime | undefined
   let ui: ExtensionUIContext | undefined
+  let pendingPresetState: RuntimePresetState | undefined
+  let cachedPresetNames: string[] | undefined
+  let ungovernedCache:
+    | { cwd: string; repoRoot: string; projectTrusted: boolean; signature: string; names: string[] }
+    | undefined
+  let sessionContext: Pick<ExtensionContext, 'cwd' | 'isProjectTrusted'> | undefined
 
   function refreshStatus(): void {
     ui?.setStatus(extensionId, runtime?.role === 'coordinator' ? statusText(readState(runtime.store)) : undefined)
+  }
+
+  function getPresetNames(): string[] {
+    try {
+      if (runtime !== undefined) {
+        if (cachedPresetNames === undefined) {
+          const state = readState(runtime.store)
+          cachedPresetNames = Object.keys((state.baseConfig ?? state.config).presets)
+        }
+
+        return cachedPresetNames
+      }
+      if (sessionContext === undefined) {
+        return []
+      }
+      const cwd = sessionContext.cwd
+      const projectTrusted = sessionContext.isProjectTrusted()
+      const repoRoot = ungovernedCache?.cwd === cwd ? ungovernedCache.repoRoot : findRepoRoot(cwd)
+      if (repoRoot === undefined) {
+        return []
+      }
+      const paths = configPaths(repoRoot)
+      const signature = `${fileVersion(paths.global)}|${projectTrusted ? fileVersion(paths.project) : 'untrusted'}`
+      if (
+        ungovernedCache?.cwd === cwd &&
+        ungovernedCache.repoRoot === repoRoot &&
+        ungovernedCache.projectTrusted === projectTrusted &&
+        ungovernedCache.signature === signature
+      ) {
+        return ungovernedCache.names
+      }
+      const loaded = loadConfig(repoRoot, projectTrusted)
+      const names = loaded.issues.length > 0 ? [] : Object.keys(loaded.config.presets)
+      ungovernedCache = { cwd, repoRoot, projectTrusted, signature, names }
+
+      return names
+    } catch {
+      return []
+    }
   }
 
   const scheduler = createScheduler(
@@ -170,9 +261,21 @@ export default function taskGovernor(pi: ExtensionAPI): void {
       scheduler.tick()
     },
   }
+  const presetController = {
+    runtime: () => runtime,
+    pending: () => pendingPresetState,
+    setPending: (next: RuntimePresetState | undefined) => {
+      pendingPresetState = next
+    },
+    changed: () => {
+      cachedPresetNames = undefined
+      host.changed()
+    },
+  }
 
   function govern(ctx: ExtensionContext, governed: Runtime): void {
     runtime = governed
+    cachedPresetNames = undefined
     writeShims(governed.store)
     governBash(pi, ctx, host.runtime)
     governEdit(pi, ctx, host.runtime)
@@ -183,6 +286,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
 
   pi.on('session_start', (_event, ctx) => {
     ui = ctx.hasUI ? ctx.ui : undefined
+    sessionContext = ctx
     const flag = pi.getFlag(storeFlagName)
     const resolved = resolveRuntime(ctx, typeof flag === 'string' ? flag : undefined)
     if (resolved === undefined) {
@@ -250,6 +354,10 @@ export default function taskGovernor(pi: ExtensionAPI): void {
       await announceExit(runtime)
     }
     runtime = undefined
+    pendingPresetState = undefined
+    cachedPresetNames = undefined
+    ungovernedCache = undefined
+    sessionContext = undefined
     refreshStatus()
     ui = undefined
   })
@@ -262,24 +370,18 @@ export default function taskGovernor(pi: ExtensionAPI): void {
   registerReviewerTools(pi, host)
 
   pi.registerCommand('governor', {
-    description: `Show the task tree, or ${subcommands.join(' | ')}`,
-    getArgumentCompletions: prefix =>
-      subcommands
-        .filter(subcommand => subcommand.startsWith(prefix.trim()))
-        .map(subcommand => ({
-          value: subcommand,
-          label: subcommand,
-        })),
+    description: `Show the task tree, or ${governorSubcommands.join(' | ')}`,
+    getArgumentCompletions: prefix => buildGovernorCompletions(prefix, getPresetNames),
     handler: async (args, ctx) => {
       // Headless runs such as `pi -p "/…"` have `hasUI === false`; interactive UI sessions in TUI or RPC may govern
       if (!ctx.hasUI) {
         return
       }
-      const trimmed = args.trim()
-      const subcommandEnd = wordEnd(trimmed)
-      const subcommand = trimmed.slice(0, subcommandEnd)
-      const rest = trimmed.slice(subcommandEnd).trimStart()
-      const argument = rest === '' ? undefined : rest.slice(0, wordEnd(rest))
+      const tokens = splitWords(args)
+      const subcommand = tokens[0] ?? ''
+      const restStart = subcommand === '' ? args.length : args.indexOf(subcommand) + subcommand.length
+      const rest = args.slice(restStart).trimStart()
+      const argument = tokens[1]
       try {
         switch (subcommand) {
           case '':
@@ -290,10 +392,28 @@ export default function taskGovernor(pi: ExtensionAPI): void {
               'info',
             )
             break
-          case 'coordinate':
-            govern(ctx, coordinate(pi, ctx))
-            ctx.ui.notify('This session now coordinates the repository.', 'info')
+          case 'coordinate': {
+            if (tokens.length > 2) {
+              throw new Error('Usage: /governor coordinate [preset]')
+            }
+            const result = coordinate(pi, ctx, {
+              ...(argument === undefined ? {} : { preset: argument }),
+              ...(argument === undefined && pendingPresetState !== undefined ? { pending: pendingPresetState } : {}),
+            })
+            govern(ctx, result.runtime)
+            pendingPresetState = undefined
+            const suffix =
+              result.presetName !== undefined
+                ? ` (preset: ${result.presetName}${result.modified ? ', modified' : ''})`
+                : result.modified
+                  ? ' (roles modified)'
+                  : ''
+            ctx.ui.notify(`This session now coordinates the repository${suffix}.`, 'info')
             break
+          }
+          case 'preset':
+            await handlePresetCommand(rest, ctx, presetController)
+            return
           case 'pause':
           case 'resume': {
             const { store } = requireRole(runtime, 'coordinator')
@@ -350,7 +470,7 @@ export default function taskGovernor(pi: ExtensionAPI): void {
             return
           }
           default:
-            ctx.ui.notify(`Usage: /governor [${subcommands.join(' | ')}]`, 'warning')
+            ctx.ui.notify(`Usage: /governor [${governorSubcommands.join(' | ')}]`, 'warning')
         }
       } catch (error) {
         ctx.ui.notify(describeError(error), 'error')

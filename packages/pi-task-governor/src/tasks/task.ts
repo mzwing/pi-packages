@@ -1,4 +1,4 @@
-import type { GovernorConfig } from '../config.js'
+import type { GovernorConfig, RuntimePresetState } from '../config.js'
 
 type TaskState = 'declared' | 'claimed' | 'reviewing' | 'approving' | 'done' | 'cancelled'
 
@@ -101,10 +101,24 @@ export interface State {
   unlocks: Record<string, number>
   /** The coordinator's config; executors run where the project config is not trusted, so they read this copy */
   config: GovernorConfig
+  baseConfig?: GovernorConfig | undefined
+  presetState?: RuntimePresetState | undefined
 }
 
-export function emptyState(config: GovernorConfig): State {
-  return { seq: 0, paused: false, tasks: {}, unlocks: {}, config }
+export function emptyState(
+  config: GovernorConfig,
+  baseConfig?: GovernorConfig,
+  presetState?: RuntimePresetState,
+): State {
+  return {
+    seq: 0,
+    paused: false,
+    tasks: {},
+    unlocks: {},
+    config,
+    ...(baseConfig === undefined ? {} : { baseConfig }),
+    ...(presetState === undefined ? {} : { presetState }),
+  }
 }
 
 export function isOpen(task: Task): boolean {

@@ -1,11 +1,19 @@
+import type { GovernorConfig, RuntimePresetState } from '../config.js'
 import type { Runtime } from '../sessions/runtime.js'
 import type { State, Task } from '../tasks/task.js'
 import type { Host } from '../tooling.js'
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent'
 import process from 'node:process'
 import { defineTool } from '@earendil-works/pi-coding-agent'
+import { isAlive } from '@mzwing/pi-session-hub/api'
 import { Type } from 'typebox'
-import { loadConfig } from '../config.js'
+import {
+  activePresetName,
+  hasRoleOverrides,
+  loadConfig,
+  resolveEffectiveConfig,
+  unknownPresetMessage,
+} from '../config.js'
 import { leaseIsFree, requireRole } from '../sessions/runtime.js'
 import { executorStatus } from '../tasks/scheduler.js'
 import { findRepoRoot, initStore, readState, storeDirectory, updateState } from '../tasks/store.js'
@@ -209,29 +217,100 @@ export function registerCoordinatorTools(pi: ExtensionAPI, host: Host): void {
   )
 }
 
+export interface CoordinateOptions {
+  preset?: string | undefined
+  pending?: RuntimePresetState | undefined
+}
+
+export interface CoordinateResult {
+  runtime: Runtime
+  presetName: string | undefined
+  modified: boolean
+}
+
+export function preservePresetState(
+  baseConfig: GovernorConfig,
+  existing: RuntimePresetState | undefined,
+): RuntimePresetState | undefined {
+  if (existing === undefined) {
+    return undefined
+  }
+  const activePreset =
+    typeof existing.activePreset === 'string' && !Object.hasOwn(baseConfig.presets, existing.activePreset)
+      ? undefined
+      : existing.activePreset
+  const next: RuntimePresetState = {
+    ...(activePreset === undefined ? {} : { activePreset }),
+    ...(existing.roleOverrides === undefined ? {} : { roleOverrides: existing.roleOverrides }),
+  }
+
+  return next.activePreset === undefined && next.roleOverrides === undefined ? undefined : next
+}
+
 /** Makes this interactive session the repository's coordinator, which also starts governing the repository */
-export function coordinate(pi: ExtensionAPI, ctx: ExtensionCommandContext): Runtime {
+export function coordinate(
+  pi: ExtensionAPI,
+  ctx: ExtensionCommandContext,
+  options?: CoordinateOptions,
+): CoordinateResult {
   const repoRoot = findRepoRoot(ctx.cwd)
   if (repoRoot === undefined) {
     throw new Error('Run this in the main workspace of a jj repository.')
   }
-  const { config, issues } = loadConfig(repoRoot, ctx.isProjectTrusted())
+  const { config: baseConfig, issues } = loadConfig(repoRoot, ctx.isProjectTrusted())
   if (issues.length > 0) {
     throw new Error(`Fix the config first:\n${issues.join('\n')}`)
   }
+  let explicitPresetState: RuntimePresetState | undefined
+  let hasExplicitPresetState = false
+  if (options?.preset !== undefined) {
+    if (!Object.hasOwn(baseConfig.presets, options.preset)) {
+      throw new Error(unknownPresetMessage(baseConfig, options.preset))
+    }
+    explicitPresetState = { activePreset: options.preset }
+    hasExplicitPresetState = true
+  } else if (options?.pending !== undefined) {
+    if (
+      typeof options.pending.activePreset === 'string' &&
+      !Object.hasOwn(baseConfig.presets, options.pending.activePreset)
+    ) {
+      throw new Error(unknownPresetMessage(baseConfig, options.pending.activePreset))
+    }
+    explicitPresetState = options.pending
+    hasExplicitPresetState = true
+  }
   const store = storeDirectory(repoRoot)
   const sessionId = ctx.sessionManager.getSessionId()
-  initStore(store, config)
-  updateState(store, state => {
-    if (!leaseIsFree(state, sessionId)) {
+  const initialEffective = resolveEffectiveConfig(baseConfig, explicitPresetState)
+  initStore(store, initialEffective, baseConfig, explicitPresetState)
+  const { presetName, modified } = updateState(store, state => {
+    if (
+      !leaseIsFree(state, sessionId) ||
+      (state.lease !== undefined && state.lease.pid !== process.pid && isAlive(state.lease.pid))
+    ) {
       throw new Error(`Session ${state.lease?.sessionId} already coordinates this repository.`)
     }
+    const presetState = hasExplicitPresetState
+      ? explicitPresetState
+      : preservePresetState(baseConfig, state.presetState)
+    const effective = resolveEffectiveConfig(baseConfig, presetState)
     state.lease = { sessionId, pid: process.pid }
-    state.config = config
+    state.baseConfig = baseConfig
+    if (presetState === undefined) {
+      delete state.presetState
+    } else {
+      state.presetState = presetState
+    }
+    state.config = effective
+
+    return {
+      presetName: activePresetName(baseConfig, presetState),
+      modified: hasRoleOverrides(presetState),
+    }
   })
   activateCoordinatorTools(pi)
 
-  return { store, repoRoot, sessionId, role: 'coordinator', environment: {} }
+  return { runtime: { store, repoRoot, sessionId, role: 'coordinator', environment: {} }, presetName, modified }
 }
 
 export function activateCoordinatorTools(pi: ExtensionAPI): void {

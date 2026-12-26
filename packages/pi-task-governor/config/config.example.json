@@ -2,14 +2,28 @@
   "$schema": "../schemas/config.schema.json",
   "maxExecutors": 3,
   "defaultBookmark": "main",
+  "preset": "default",
   "roles": {
     "coordinator": {
       "instructions": "Prefer one task per package, so parallel tasks rarely touch the same files.",
       "maxTurns": 100
     },
-    "executor": { "model": "deepseek/deepseek-v4-pro", "thinking": "high", "maxTurns": 100 },
-    "developer": { "model": "openai-codex/gpt-6.1-sol", "maxTurns": 100 },
-    "reviewer": { "model": "anthropic/claude-opus-5-5", "thinking": "high", "maxTurns": 40 }
+    "executor": { "maxTurns": 100 },
+    "developer": { "maxTurns": 100 },
+    "reviewer": { "maxTurns": 40 }
+  },
+  "presets": {
+    "default": {
+      "executor": { "model": "deepseek/deepseek-v4-pro", "thinking": "high" },
+      "developer": { "model": "openai-codex/gpt-6.1-sol" },
+      "reviewer": { "model": "anthropic/claude-opus-5-5", "thinking": "high" }
+    },
+    "sensitive": {
+      "maxExecutors": 1,
+      "executor": { "model": "anthropic/claude-opus-5-5", "thinking": "high" },
+      "developer": { "model": "anthropic/claude-opus-5-5", "thinking": "high" },
+      "reviewer": { "model": "openai-codex/gpt-6.1-sol", "thinking": "high" }
+    }
   },
   "env": {
     "provider": "auto",
